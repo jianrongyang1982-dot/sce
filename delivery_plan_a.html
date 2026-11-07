@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方案 A 交付报告 · sce 重复代码收敛</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --card:#ffffff; --border:#e2e6ec; --text:#1f2328;
+    --muted:#5c6672; --accent:#1a6fd4; --pass:#0b7a4b; --warn:#a96600;
+    --code:#f2f4f7; --shadow:0 1px 3px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#171a1f; --card:#20242b; --border:#333a45; --text:#e7ebf0;
+      --muted:#9aa5b1; --accent:#6aa9ff; --pass:#4ec98b; --warn:#e0a24a;
+      --code:#2a303a; --shadow:0 1px 3px rgba(0,0,0,.3);
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:32px 20px 64px;background:var(--bg);color:var(--text);
+       font:14px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:960px;margin:0 auto}
+  header{margin-bottom:24px}
+  h1{font-size:26px;margin:0 0 8px;letter-spacing:-.3px}
+  .sub{color:var(--muted);font-size:13px}
+  .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;
+         font-weight:600;vertical-align:middle;margin-left:10px}
+  .badge.pass{background:rgba(11,122,75,.12);color:var(--pass);border:1px solid rgba(11,122,75,.3)}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;
+        padding:20px 22px;margin:16px 0;box-shadow:var(--shadow)}
+  h2{font-size:16px;margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--border)}
+  h3{font-size:13px;margin:18px 0 8px;color:var(--muted);font-weight:600;letter-spacing:.4px}
+  p{margin:8px 0}
+  ul{margin:8px 0;padding-left:20px}
+  li{margin:4px 0}
+  code{background:var(--code);padding:1px 6px;border-radius:4px;font-size:12.5px;
+       font-family:Consolas,"Cascadia Mono",monospace}
+  .path{word-break:break-all}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.3px}
+  tr:last-child td{border-bottom:none}
+  td.ok{color:var(--pass);font-weight:600;white-space:nowrap}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:6px 0 4px}
+  .kpi{background:var(--code);border-radius:8px;padding:12px 14px}
+  .kpi .n{font-size:21px;font-weight:700;line-height:1.25}
+  .kpi .l{font-size:12px;color:var(--muted);margin-top:2px}
+  .note{border-left:3px solid var(--warn);background:rgba(169,102,0,.07);
+        padding:12px 16px;border-radius:0 8px 8px 0;margin:12px 0}
+  .note strong{color:var(--warn)}
+  .info{border-left:3px solid var(--accent);background:rgba(26,111,212,.07);
+        padding:12px 16px;border-radius:0 8px 8px 0;margin:12px 0}
+  .files{font-size:12.5px;columns:2;column-gap:28px}
+  .files div{break-inside:avoid;padding:2px 0}
+  .tag{display:inline-block;min-width:30px;font-size:11px;font-weight:600;
+       color:var(--accent);margin-right:6px}
+  footer{color:var(--muted);font-size:12px;text-align:center;margin-top:28px}
+  @media print{body{padding:0;background:#fff}.card{box-shadow:none;break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>方案 A 交付报告<span class="badge pass">交付通过 · 已锁定</span></h1>
+  <div class="sub">
+    项目 <code>D:\WestlakeGroup\code\Project</code> ｜ 范围 <code>sce/</code> 重复代码收敛 ｜
+    交付时间 2026-11-04 13:25 (GMT+4) ｜ 全程未连库、未发信
+  </div>
+</header>
+
+<div class="card">
+  <h2>一、交付结论</h2>
+  <div class="grid">
+    <div class="kpi"><div class="n">17</div><div class="l">交付文件（2 新增 / 15 修改）</div></div>
+    <div class="kpi"><div class="n">0</div><div class="l">缺失文件 / 编译错误 / 导入失败</div></div>
+    <div class="kpi"><div class="n">3 / 3</div><div class="l">端到端命令 rc=0</div></div>
+    <div class="kpi"><div class="n">1</div><div class="l">唯一生效日志 report.log</div></div>
+  </div>
+  <p>按用户确认的<strong>方案 A（低风险、零行为变化）</strong>完成合并并定稿交付。
+     未执行方案 B 的删除类改动，也未执行方案 C 的目录级重组。
+     现有 15 页日报/周报工作簿、两封邮件/两个附件、调度时间与配置内容均未改变。</p>
+</div>
+
+<div class="card">
+  <h2>二、交付内容</h2>
+
+  <h3>2.1 新增公共模块</h3>
+  <table>
+    <tr><th style="width:200px">文件</th><th>作用</th></tr>
+    <tr><td><code>sce/timezone.py</code></td>
+        <td>统一 <code>ZoneInfo</code>（3.9+ 标准库 / 3.8 backports）与 <code>resolve_tzinfo()</code>；
+            收敛原先 3 套互不一致的实现（logging_setup / query_builder / wh_operation.common.tz）。
+            GMT+4 家族回退固定偏移 +04:00，未知时区返回 None。</td></tr>
+    <tr><td><code>sce/paths.py</code></td>
+        <td>统一 <code>is_frozen()</code> / <code>frozen_dir()</code> / <code>app_dir()</code> /
+            <code>abs_path()</code> / <code>resolve()</code>；保留三类不同语义的 BASE_DIR，
+            只统一判定与相对路径解析。</td></tr>
+  </table>
+
+  <h3>2.2 重复调用方收敛（15 个文件）</h3>
+  <div class="files">
+    <div><span class="tag">改</span><code>sce/config.py</code></div>
+    <div><span class="tag">改</span><code>sce/logging_setup.py</code></div>
+    <div><span class="tag">改</span><code>sce/report_jobs.py</code></div>
+    <div><span class="tag">改</span><code>sce/order_inventory/main.py</code></div>
+    <div><span class="tag">改</span><code>sce/order_inventory/query_builder.py</code></div>
+    <div><span class="tag">改</span><code>sce/order_inventory/db_client.py</code></div>
+    <div><span class="tag">改</span><code>sce/wh_operation/settings.py</code></div>
+    <div><span class="tag">改</span><code>sce/wh_operation/db.py</code></div>
+    <div><span class="tag">改</span><code>sce/wh_operation/cli.py</code></div>
+    <div><span class="tag">改</span><code>sce/wh_operation/report_service.py</code></div>
+    <div><span class="tag">改</span><code>sce/wh_operation/common/context.py</code></div>
+    <div><span class="tag">改</span><code>sce/wh_operation/common/tz.py</code></div>
+    <div><span class="tag">改</span><code>sce/wh_operation/common/logging_conf.py</code></div>
+    <div><span class="tag">改</span><code>build_exe.py</code></div>
+    <div><span class="tag">改</span><code>main.spec</code></div>
+  </div>
+
+  <h3>2.3 行为级去重</h3>
+  <ul>
+    <li><code>DBClient._apply_session_timezone</code> → <code>_log_session_timezone</code>：
+        删除与 <code>engine.make_connection(init_command=SET time_zone)</code> 重复的 SET，
+        实际只下发 <code>SELECT @@session.time_zone AS tz</code> 与 <code>SELECT 1 AS health</code>。</li>
+    <li><code>DbConfig.as_dict()</code> 成为连接参数唯一字段清单，
+        <code>create_db_engine()</code> 直接消费，消除字段手抄。</li>
+    <li>日志薄壳收敛：调用方直接 <code>from sce.logging_setup import setup_logging</code>；
+        打包声明补齐 <code>sce.logging_setup</code> / <code>sce.timezone</code> / <code>sce.paths</code>。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>三、验收结果</h2>
+  <table>
+    <tr><th style="width:270px">检查项</th><th>结果</th><th style="width:70px">判定</th></tr>
+    <tr><td><code>compileall sce</code></td><td>rc = 0</td><td class="ok">PASS</td></tr>
+    <tr><td>模块导入冒烟</td><td>19 / 19 OK，导入失败 0</td><td class="ok">PASS</td></tr>
+    <tr><td>统一性断言</td><td>16 条全部有效通过（见下方说明）</td><td class="ok">PASS</td></tr>
+    <tr><td><code>main.py --list</code></td><td>rc = 0，输出 96 行</td><td class="ok">PASS</td></tr>
+    <tr><td><code>main.py --wms-daily --wms-efficiency --wms-dry-run</code></td>
+        <td>rc = 0，生成 6 页明细日报 + 4 页效率报表</td><td class="ok">PASS</td></tr>
+    <tr><td><code>python -m sce.wh_operation.cli --dry-run</code></td>
+        <td>rc = 0，同样生成 6 + 4 页</td><td class="ok">PASS</td></tr>
+    <tr><td>日志唯一性</td><td>仅 <code>sce/output/report.log</code>，
+        74425 → 78217 B（+3792），无新增 .log</td><td class="ok">PASS</td></tr>
+    <tr><td>日志幂等</td><td>root handlers 基线 2，连续 3 次 <code>setup_logging()</code> 后仍为 2</td><td class="ok">PASS</td></tr>
+    <tr><td>打包声明</td><td><code>build_exe.py</code> / <code>main.spec</code> 三模块齐全</td><td class="ok">PASS</td></tr>
+    <tr><td>临时产物</td><td>本次新增 2 个 xlsx 已清理，output 无残留</td><td class="ok">PASS</td></tr>
+  </table>
+  <div class="info">
+    <strong>关于一条断言误报：</strong>复核时曾有一条断言把注释里的字符串
+    <code>SET time_zone</code> 当成可执行 SQL 而报 FAIL。改用 AST 提取
+    <code>cursor.execute</code> 的常量参数后确认 <code>DBClient</code> 无任何 SET 语句，
+    属断言写法问题、非代码回归；同时修正了 <code>db_client.py</code> 中一处过时注释。
+  </div>
+</div>
+
+<div class="card">
+  <h2>四、备份与回滚</h2>
+  <p>合并前备份：<code class="path">D:\WestlakeGroup\code\Project\_dedup_backup_20261104-130531\</code>
+     —— 15 个源码文件 + <code>manifest.json</code>，逐文件校验 SHA-256。</p>
+  <ul>
+    <li>回滚方式：按 <code>manifest.json</code> 的映射把 15 个文件复制回原路径，
+        再删除新增的 <code>sce/timezone.py</code>、<code>sce/paths.py</code>。</li>
+    <li>另有历史快照 <code>sce/_migration_backup_20261104-115927/</code> 与
+        <code>_refactor_backup_20261104-122332/</code>，均为只读备份，不参与运行。</li>
+    <li>代码尚未纳入版本控制：git 中 <code>sce/</code> 仍为 untracked，
+        <code>.idea/</code> 等为已暂存条目。<strong>本次未执行任何 git 提交。</strong></li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>五、刻意保留的例外</h2>
+  <p><code>engine.py</code> / <code>run.py</code> / <code>order_inventory/main.py</code> 开头的
+     <code>getattr(sys, "frozen", False)</code> 位于 <code>import sce.*</code> <strong>之前</strong>的
+     bootstrap 阶段：此时 <code>sys.path</code> 尚未注入、<code>sce</code> 包可能不可导入，
+     且 <code>engine.py</code> 兼容顶层 <code>import engine</code>。改用
+     <code>sce.paths.is_frozen()</code> 会引入启动期循环依赖并破坏 PyInstaller 入口，
+     故保留零依赖的内联判定；理由已写入 <code>sce/paths.py</code> 文档字符串，避免日后误合并。
+     <code>paths.py::is_frozen()</code> 内的同名调用是唯一实现，不算重复。</p>
+  <p>此外 <code>_abs</code> 与 <code>common/logging_conf.setup_logging</code> 只剩薄兼容壳
+     （内部已无调用方），按方案 A「零行为变化」边界保留，未删除。</p>
+</div>
+
+<div class="card">
+  <h2>六、部署注意事项</h2>
+  <div class="note">
+    <strong>exe 需重新构建。</strong>方案 A 已把 <code>sce.timezone</code> / <code>sce.paths</code>
+    写入 <code>build_exe.py</code> 与 <code>main.spec</code> 的 hidden imports，但当前
+    <code>dist/</code>（46 个文件）仍是<strong>旧构建产物</strong>，不含这两个新模块，
+    直接运行打包版会 <code>ModuleNotFoundError</code>。本次交付为代码交付，未重新打包。
+  </div>
+  <ul>
+    <li>重新打包命令：<code>python build_exe.py</code>（环境已装 PyInstaller 6.22.3）。</li>
+    <li>该脚本会先<strong>删除整个 <code>build/</code> 与 <code>dist/</code></strong>，
+        并用 <code>sce/config.yml</code> 覆盖 <code>dist/config.yml</code>。
+        执行前请先单独备份 <code>dist/</code>（含现场可能改过的明文配置）。</li>
+    <li><code>sce/config.yml</code> 含数据库口令与邮箱授权码明文，交付/分发时须限制访问权限。</li>
+    <li>Windows 无系统时区库，依赖 <code>requirements.txt</code> 的 <code>tzdata</code>；
+        打包成 EXE 后同样需随包携带 tzdata 数据文件。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>七、交付边界</h2>
+  <ul>
+    <li>已交付：方案 A 全部 6 项（2 个公共模块、日志薄壳收敛、DB 冗余 SET 删除、
+        <code>DbConfig.as_dict()</code>、打包声明同步、全量离线验证）。</li>
+    <li>未执行（需另行确认）：删除已无调用方的兼容壳（方案 B）；
+        目录级重组 / 工作簿合并（方案 C）；重新构建 exe；git 提交。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>八、后续调整：日志与输出文件统一到同一目录（13:35 追加）</h2>
+  <p>按用户「日志与输出文件是否在同一目录，不在则调整」的要求，把原本分散的
+     <code>logs/</code>、<code>sce/order_inventory/output/</code>、
+     <code>sce/wh_operation/output/wms_daily/</code> 三处收敛为唯一产物目录
+     <code>sce/output/</code>（打包态 = exe 同级 <code>output/</code>）。</p>
+  <ul>
+    <li>新增 <code>sce.paths.artifacts_dir()</code> / <code>artifacts_path()</code> 作为全项目唯一产物基准。</li>
+    <li><code>config.py::resolve_paths</code>、<code>logging_setup</code>、
+        <code>wh_operation.settings</code>、<code>main.py</code> 的 output_dir 回退值
+        全部改用该基准；四处解析结果均为同一目录，打包态模拟正确。</li>
+    <li>迁移 3 个现有文件（<code>report.log</code> + 日/周报 2 个 xlsx），
+        SHA-256 逐一校验一致；清空 6 个遗留空目录
+        （<code>sce/logs</code>、<code>order_inventory/logs|output</code>、
+        <code>wh_operation/output|output/wms_daily</code>、<code>dist/logs</code>）。</li>
+    <li>备份与迁移记录：<code>_artifacts_backup_20261104-133422/</code>
+        （<code>manifest.json</code> + <code>migration.json</code>）。</li>
+  </ul>
+  <div class="note">
+    <strong>exe 更需重建。</strong>路径基准已变更，旧 <code>dist/main.exe</code> 不含
+    <code>artifacts_dir()</code> 逻辑，运行仍会按旧路径写日志/报表。
+    另：<code>build_exe.py</code> 的 <code>--add-data sce;sce</code> 会把
+    <code>sce/output/</code> 的副本一并打进 <code>_MEIPASS</code>（不参与运行，
+    运行时用的是 exe 同级 <code>output/</code>）；如需避免，后续可用 spec 的 datas 过滤该目录。
+  </div>
+</div>
+
+<footer>方案 A 交付报告 · 生成于 2026-11-04 13:25 (GMT+4) · 追加调整 13:35 · 验证方式：离线 dry-run，不连库、不发信</footer>
+
+</div>
+</body>
+</html>

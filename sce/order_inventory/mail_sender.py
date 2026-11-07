@@ -1,0 +1,164 @@
+"""
+邮件发送模块 — SMTP 邮件发送封装
+"""
+import logging
+import os
+import smtplib
+from datetime import datetime
+from email.mime.application import MIMEApplication
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from typing import List, Optional
+
+logger = logging.getLogger(__name__)
+
+
+class MailSender:
+    """SMTP 邮件发送器"""
+
+    def __init__(self, config: dict):
+        self.smtp_host = config.get("smtp_host", "")
+        self.smtp_port = int(config.get("smtp_port", 587))
+        self.smtp_user = config.get("smtp_user", "")
+        self.smtp_password = config.get("smtp_password", "")
+        self.use_tls = config.get("use_tls", True)
+        self.use_ssl = config.get("use_ssl", False)
+        self.from_address = config.get("from_address", self.smtp_user)
+        self.to_list: List[str] = config.get("to", [])
+        self.cc_list: List[str] = config.get("cc", [])
+        self.subject_template = config.get("subject_template", "[仓库日报] 运营统计日报 - {date}")
+
+    def send_report(
+        self,
+        attachment_path: str,
+        report_date: Optional[str] = None,
+        extra_body: Optional[str] = None,
+        to_override: Optional[List[str]] = None,
+        cc_override: Optional[List[str]] = None,
+        subject_template: Optional[str] = None,
+        body_override: Optional[str] = None,
+    ) -> bool:
+        """
+        发送报表邮件
+
+        Args:
+            attachment_path: Excel 附件路径
+            report_date: 报表日期，默认今天。周报传 "2026-10-19 ~ 2026-10-25"
+                         这样的区间字符串（会原样填进 {date} 占位符）
+            extra_body: 额外邮件正文内容
+            to_override: 临时指定收件人列表（覆盖 config 中的 to）
+            cc_override: 临时指定抄送列表（覆盖 config 中的 cc）
+            subject_template: 主题模板，覆盖 config 中的 subject_template。
+                              日报不传（用配置里的），周报传 "[物流运营周报] {date}"
+            body_override: 完全替换邮件正文（周报用），不传则用内置日报正文
+
+        Returns:
+            发送是否成功
+        """
+        if not report_date:
+            report_date = datetime.now().strftime("%Y-%m-%d")
+
+        if not os.path.exists(attachment_path):
+            logger.error(f"Attachment not found: {attachment_path}")
+            return False
+
+        # 收件人：优先使用调用方指定的，否则用配置
+        to_list = [x for x in (to_override or self.to_list) if x]
+        cc_list = [x for x in (cc_override if cc_override is not None else self.cc_list) if x]
+
+        if not to_list:
+            logger.error("No recipients configured")
+            return False
+
+        # 构建邮件
+        msg = MIMEMultipart()
+        msg["From"] = self.from_address
+        msg["To"] = ", ".join(to_list)
+        if cc_list:
+            msg["Cc"] = ", ".join(cc_list)
+
+        subject = (subject_template or self.subject_template).format(date=report_date)
+        msg["Subject"] = subject
+
+        # 邮件正文
+        body = body_override if body_override else self._build_body(report_date, extra_body)
+        msg.attach(MIMEText(body, "plain", "utf-8"))
+
+        # 附件
+        filename = os.path.basename(attachment_path)
+        with open(attachment_path, "rb") as f:
+            attachment = MIMEApplication(f.read(), _subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        attachment.add_header(
+            "Content-Disposition",
+            f"attachment; filename=\"{filename}\"",
+        )
+        msg.attach(attachment)
+
+        # SMTP 发送
+        for attempt in range(1, 4):
+            try:
+                if self.use_ssl:
+                    server = smtplib.SMTP_SSL(self.smtp_host, self.smtp_port, timeout=60)
+                else:
+                    server = smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=60)
+
+                if self.use_tls:
+                    server.starttls()
+
+                if self.smtp_user and self.smtp_password:
+                    server.login(self.smtp_user, self.smtp_password)
+
+                recipients = to_list + cc_list
+                server.sendmail(self.from_address, recipients, msg.as_string())
+                server.quit()
+
+                logger.info(
+                    f"Email sent successfully: subject='{subject}', "
+                    f"to={len(to_list)}, cc={len(cc_list)}, "
+                    f"attachment={filename}"
+                )
+                return True
+
+            except Exception as e:
+                logger.warning(f"Email send attempt {attempt} failed: {e}")
+                if attempt == 3:
+                    logger.error(f"Email send failed after 3 attempts: {e}")
+                    return False
+
+        return False
+
+    def _build_body(self, report_date: str, extra_body: Optional[str] = None) -> str:
+        """构建邮件正文"""
+        lines = [
+            "各位同事，",
+            "",
+            f"附件为 {report_date} 仓库运营统计日报，数据统计口径如下：",
+            "- 今日 / 本周 / 上周 / 本月 / 上月",
+            "- 按品牌维度拆分",
+            "- 含近 12 个月月度统计与日均指标",
+            "",
+            "数据来源：DWD_Outbound（单据类型 9123000、9123008）",
+            f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            "",
+        ]
+        if extra_body:
+            lines.append(extra_body)
+            lines.append("")
+        lines.append("如有疑问请联系数据团队。")
+        return "\n".join(lines)
+
+    def test_connection(self) -> bool:
+        """测试 SMTP 连接"""
+        try:
+            if self.use_ssl:
+                server = smtplib.SMTP_SSL(self.smtp_host, self.smtp_port, timeout=60)
+            else:
+                server = smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=60)
+            if self.use_tls:
+                server.starttls()
+            server.quit()
+            logger.info("SMTP connection test passed")
+            return True
+        except Exception as e:
+            logger.error(f"SMTP connection test failed: {e}")
+            return False

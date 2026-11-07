@@ -1,0 +1,201 @@
+"""邮件发送：HTML 正文 + Excel 附件。"""
+from __future__ import annotations
+
+import logging
+import smtplib
+import time
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate
+from pathlib import Path
+from typing import Sequence
+
+from sce.wh_operation.settings import MailConfig
+
+log = logging.getLogger(__name__)
+
+_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+# 建连阶段重试次数与退避基数（秒）。163 对同账号短时间连续建连会限流，
+# 两次重试（5s、10s）足以覆盖绝大多数瞬时故障。
+_CONNECT_ATTEMPTS = 3
+_CONNECT_WAIT = 5
+
+
+def build_message(cfg: MailConfig, subject: str, html_body: str,
+                  attachments: Sequence[Path] = ()) -> EmailMessage:
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = cfg.sender or cfg.username
+    msg["To"] = ", ".join(cfg.to)
+    if cfg.cc:
+        msg["Cc"] = ", ".join(cfg.cc)
+    msg["Date"] = formatdate(localtime=True)
+    msg.set_content("请使用支持 HTML 的邮件客户端查看本报表。")
+    msg.add_alternative(html_body, subtype="html")
+
+    for path in attachments:
+        data = Path(path).read_bytes()
+        msg.add_attachment(data, maintype="application", subtype=_XLSX_MIME, filename=Path(path).name)
+    return msg
+
+
+# sce/config.yml 里的占位符。用户忘记替换时口令非空，会一路走到 535，
+# 而 535 的报错文本不会告诉你是"没填"还是"填错"。
+_PLACEHOLDERS = {
+    "change_me", "changeme", "your_password", "yourpassword", "your_auth_code",
+    "auth_code", "password", "passwd", "xxx", "xxxx", "todo", "test", "123456",
+}
+
+
+def _looks_placeholder(p: str) -> bool:
+    s = p.strip().lower()
+    return s in _PLACEHOLDERS or (s.startswith("<") and s.endswith(">")) or set(s) == {"*"}
+
+
+def server_text(exc: smtplib.SMTPResponseException) -> str:
+    """取服务器返回的原文。163 的中文提示可能是 GBK，逐编码尝试。"""
+    raw = exc.smtp_error
+    if isinstance(raw, bytes):
+        for enc in ("utf-8", "gbk", "latin-1"):
+            try:
+                return raw.decode(enc).strip()
+            except UnicodeDecodeError:
+                continue
+        return raw.decode("utf-8", "replace").strip()
+    return str(raw).strip()
+
+
+def password_hint(cfg: MailConfig) -> str:
+    """口令的「指纹」诊断：只说形状，不泄露内容。"""
+    p = cfg.password
+    bits = [f"账号 {cfg.username}", f"口令长度 {len(p)}"]
+    if p != p.strip():
+        bits.append("首尾含空白字符（复制时容易带上）")
+    if _looks_placeholder(p):
+        bits.append("仍是模板占位符，没有替换成真实授权码")
+    elif "163.com" in cfg.host and len(p) != 16:
+        bits.append("163 客户端授权码是 16 位字母，长度不符")
+    return "，".join(bits)
+
+
+def _validate(cfg: MailConfig) -> None:
+    """建连前先查配置。
+
+    没有这一步，host 为空时 `SMTP_SSL("", port)` 不会报错也不会连接，
+    真正的异常要到 login() 才抛 `please run connect() first`，完全看不出根因。
+    """
+    # 首尾空白常见于复制口令时带上了 \r 或空格，
+    # 复制授权码时也容易多带一个空格。163 授权码是纯字母，trim 一定安全。
+    for field_name in ("username", "password"):
+        v = getattr(cfg, field_name)
+        if v and v != v.strip():
+            log.warning("%s 首尾有空白字符（多为复制口令时带入），已自动去掉",
+                        field_name.upper() if field_name == "password" else field_name)
+            setattr(cfg, field_name, v.strip())
+
+    missing = [k for k in ("host", "username", "password") if not getattr(cfg, k)]
+    if missing:
+        raise ValueError(
+            "邮件配置缺少 " + "/".join(missing)
+            + "。检查 sce/config.yml 的 email 段；wms_daily.*.mail 只需写 to/subject，"
+              "其余字段会自动继承顶层 email 段"
+        )
+    if _looks_placeholder(cfg.password):
+        raise ValueError(
+            f"email.smtp_password 仍是占位符「{cfg.password}」，不是真实授权码。"
+            "在 sce/config.yml 的 email.smtp_password 填入 163 的 16 位客户端授权码"
+            "（网页端：设置 → POP3/SMTP/IMAP → 客户端授权密码）"
+        )
+    if not cfg.to:
+        raise ValueError("收件人列表为空，请检查 sce/config.yml 的 email.to")
+
+
+def _connect(cfg: MailConfig) -> smtplib.SMTP:
+    """建立并登录一条 SMTP 连接（不发送）。失败时由调用方重试。"""
+    if cfg.use_ssl:
+        smtp = smtplib.SMTP_SSL(cfg.host, cfg.port, timeout=30)
+    else:
+        smtp = smtplib.SMTP(cfg.host, cfg.port, timeout=30)
+    try:
+        smtp.ehlo_or_helo_if_needed()
+        if not cfg.use_ssl and cfg.use_tls and smtp.has_extn("starttls"):
+            smtp.starttls()
+            smtp.ehlo()
+        smtp.login(cfg.username, cfg.password)
+    except BaseException:
+        try:
+            smtp.close()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    return smtp
+
+
+def send_mail(cfg: MailConfig, subject: str, html_body: str,
+              attachments: Sequence[Path] = ()) -> None:
+    _validate(cfg)
+    msg = build_message(cfg, subject, html_body, attachments)
+
+    recipients = list(cfg.to) + list(cfg.cc)
+    log.info("sending mail to %s, attachments=%s", recipients, [Path(a).name for a in attachments])
+
+    # 只有「建连/登录」阶段重试：这一阶段失败一定没发出去，重试不会重复投递。
+    # 投递本身（send_message）不重试——半途失败时无法判断服务端是否已收下，重试可能发两封。
+    smtp = None
+    last: Exception | None = None
+    for attempt in range(1, _CONNECT_ATTEMPTS + 1):
+        try:
+            smtp = _connect(cfg)
+            break
+        except smtplib.SMTPAuthenticationError as exc:
+            # 认证失败不重试：口令错了重试只会让风控更快锁定账号。
+            raise RuntimeError(
+                f"邮件登录被拒（{exc.smtp_code} {server_text(exc)}）。"
+                f"当前配置：{password_hint(cfg)}。"
+                "排查顺序：① email.smtp_password 是否为 16 位客户端授权码（不是登录密码）；"
+                "② 网页端「设置 → POP3/SMTP/IMAP」是否已开启服务，授权码是否被重置；"
+                "③ 若连续失败多次，163 会临时锁定，等 15–30 分钟再试"
+            ) from exc
+        except (smtplib.SMTPException, OSError) as exc:
+            last = exc
+            if attempt >= _CONNECT_ATTEMPTS:
+                break
+            wait = _CONNECT_WAIT * attempt
+            log.warning("邮件连接失败（第 %d/%d 次，%s: %s），%d 秒后重试",
+                        attempt, _CONNECT_ATTEMPTS, type(exc).__name__, exc, wait)
+            time.sleep(wait)
+
+    if smtp is None:
+        raise RuntimeError(
+            f"邮件连接失败（已重试 {_CONNECT_ATTEMPTS} 次）：{type(last).__name__}: {last}"
+        ) from last
+
+    try:
+        smtp.send_message(msg, to_addrs=recipients)
+    finally:
+        try:
+            smtp.quit()
+        except Exception:  # noqa: BLE001
+            smtp.close()
+    log.info("mail sent: %s", subject)
+
+
+def build_html(title: str, biz_date: str, summary: dict[str, int], notes: Sequence[str] = ()) -> str:
+    """邮件正文：各 Sheet 行数概览 + 备注。"""
+    rows = "".join(
+        f'<tr><td style="padding:6px 12px;border-bottom:1px solid #e3e8ef;">{name}</td>'
+        f'<td style="padding:6px 12px;border-bottom:1px solid #e3e8ef;text-align:right;">{cnt}</td></tr>'
+        for name, cnt in summary.items()
+    )
+    note_html = "".join(f"<li>{n}</li>" for n in notes)
+    return f"""<html><body style="font-family:'Microsoft YaHei',Arial,sans-serif;color:#1a1a1a;">
+<h2 style="color:#1F3864;margin:0 0 4px 0;">{title}</h2>
+<p style="color:#5A6472;margin:0 0 16px 0;">统计日期：{biz_date}　|　时区：Asia/Muscat (UTC+4)</p>
+<table style="border-collapse:collapse;font-size:14px;min-width:360px;">
+<tr><th style="text-align:left;padding:8px 12px;background:#2F5597;color:#fff;">报表</th>
+<th style="text-align:right;padding:8px 12px;background:#2F5597;color:#fff;">数据行数</th></tr>
+{rows}
+</table>
+{f'<ul style="color:#5A6472;font-size:13px;margin-top:16px;">{note_html}</ul>' if note_html else ''}
+<p style="color:#8C96A3;font-size:12px;margin-top:20px;">本邮件由系统自动发送，请勿直接回复。</p>
+</body></html>"""

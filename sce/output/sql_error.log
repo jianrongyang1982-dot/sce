@@ -1,0 +1,18 @@
+2026-11-06 09:23:01,515 [ERROR] [SQL-ERROR] BEGIN label=preflight.freshness.imimportsum.operatedate params={} error=OperationalError: (1054, "Unknown column 'operatedate' in 'field list'") elapsed=0.025s
+SELECT MAX(operatedate) FROM imimportsum
+[SQL-ERROR] END-SQL label=preflight.freshness.imimportsum.operatedate
+2026-11-06 09:23:01,594 [ERROR] [SQL-ERROR] BEGIN label=preflight.freshness.umuntreadsum.operatedate params={} error=OperationalError: (1054, "Unknown column 'operatedate' in 'field list'") elapsed=0.025s
+SELECT MAX(operatedate) FROM umuntreadsum
+[SQL-ERROR] END-SQL label=preflight.freshness.umuntreadsum.operatedate
+2026-11-06 09:29:28,556 [ERROR] [SQL-ERROR] BEGIN label=preflight.freshness.imimportsum.operatedate params={} error=OperationalError: (1054, "Unknown column 'operatedate' in 'field list'") elapsed=0.027s
+SELECT MAX(operatedate) FROM imimportsum
+[SQL-ERROR] END-SQL label=preflight.freshness.imimportsum.operatedate
+2026-11-06 09:29:28,743 [ERROR] [SQL-ERROR] BEGIN label=preflight.freshness.umuntreadsum.operatedate params={} error=OperationalError: (1054, "Unknown column 'operatedate' in 'field list'") elapsed=0.028s
+SELECT MAX(operatedate) FROM umuntreadsum
+[SQL-ERROR] END-SQL label=preflight.freshness.umuntreadsum.operatedate
+2026-11-06 11:37:05,458 [ERROR] [SQL-ERROR] BEGIN label=preflight.freshness.imimportsum.operatedate params={} error=OperationalError: (1054, "Unknown column 'operatedate' in 'field list'") elapsed=0.025s
+SELECT MAX(operatedate) FROM imimportsum
+[SQL-ERROR] END-SQL label=preflight.freshness.imimportsum.operatedate
+2026-11-06 11:37:05,564 [ERROR] [SQL-ERROR] BEGIN label=preflight.freshness.umuntreadsum.operatedate params={} error=OperationalError: (1054, "Unknown column 'operatedate' in 'field list'") elapsed=0.034s
+SELECT MAX(operatedate) FROM umuntreadsum
+[SQL-ERROR] END-SQL label=preflight.freshness.umuntreadsum.operatedate

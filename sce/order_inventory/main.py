@@ -1,0 +1,519 @@
+"""
+仓库运营日报/周报服务 — 报表任务模块 / 手动调试 CLI
+(已合并进 sce 单一包, 模块路径为 sce.order_inventory)
+
+调度已统一: 常驻调度由项目根目录 main.py -> sce.run (schedule 库) 负责,
+本文件不再启动独立的常驻调度进程, 仅保留手动/调试用途。
+
+全项目唯一配置 sce/config.yml (打包后为 exe 同级 config.yml), 由 sce.config
+共享加载器统一读取。
+  - 代码资源 (sql/ 等) 仍以 BASE_DIR 为基准: 开发 sce/order_inventory/,
+    打包后 exe 同级 (build_exe.py 会把 config.yml 与 sql/ 复制过去)
+  - 产物 (日志 + 全部报表 xlsx) 统一写 sce.paths.artifacts_dir():
+    开发 sce/output/, 打包后 exe 同级 output/, 与 wh_operation 报表同目录
+因此从任意工作目录启动都能正确定位资源, 不会污染项目根目录。
+凭据(数据库口令 / 邮箱授权码)已明文写在 config.yml, 无需设置环境变量。
+
+统一入口 (推荐):
+  python main.py                     # 常驻, 同时调度 13 个同步服务 + 日报 + 周报
+  python main.py --report daily      # 手动生成日报
+  python main.py --report weekly     # 手动生成周报
+
+手动调试 (本模块):
+  python -m sce.order_inventory.main --help
+  python -m sce.order_inventory.main --run-now --no-email
+  python -m sce.order_inventory.main --test-db
+"""
+import argparse
+import logging
+import os
+import sys
+import time
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# 路径基准: 与 sce/engine.py 保持同一套规则
+#   - 开发模式: 本文件所在目录 (sce/order_inventory/)
+#   - 打包模式: exe 同级目录 (config.yml / sql/ 由 build_exe.py 复制到 dist/)
+if getattr(sys, "frozen", False):
+    BASE_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    BASE_DIR = _HERE
+PROJECT_ROOT = os.path.dirname(os.path.dirname(_HERE))
+for _p in (PROJECT_ROOT, BASE_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+
+def _abs(path: str) -> str:
+    """相对路径 -> 以 BASE_DIR 为基准的绝对路径 (统一走 sce.paths.abs_path)。"""
+    return app_paths.abs_path(path, BASE_DIR)
+
+
+from sce import config as app_config
+from sce import paths as app_paths
+from sce.logging_setup import setup_logging
+from sce.order_inventory.db_client import DBClient
+from sce.order_inventory.mail_sender import MailSender
+from sce.order_inventory.query_builder import QueryBuilder
+from sce.order_inventory.report_generator import ReportGenerator, last_week_range
+from sce.order_inventory.weekly_mail import build_weekly_mail_body
+
+# 注意: 不再顶层导入任何调度器 (原 src/scheduler.py 基于 APScheduler, 已删除)。
+# 常驻调度已统一到 sce.run 的 schedule 库, 仅 sce 依赖即可启动同步服务;
+# 报表依赖 (openpyxl 等) 只在真正执行报表任务时才被导入。
+
+
+def load_config(config_path: str = None) -> dict:
+    """
+    加载全项目唯一配置 -- 转发到 sce.config 共享加载器。
+
+    默认路径 (不传 --config 时):
+      开发模式  : sce/config.yml
+      打包模式  : exe 同级目录的 config.yml
+    显式传相对路径时按 BASE_DIR 解析; report/weekly.output_dir 与 logging.file
+    等产物路径由 sce.config 统一解析到 sce.paths.artifacts_dir(), 不会散落到启动目录。
+    口令已在 config.yml 中明文配置, 不再做 ${...} 环境变量替换。
+    """
+    return app_config.load_config(
+        config_path=config_path,
+        base_dir=BASE_DIR,
+        resolve_paths=True,
+    )
+
+
+def execute_sheet_sql(
+    db: DBClient,
+    query_builder: QueryBuilder,
+    sheet_config: dict,
+    sql_dir: str,
+) -> Optional[Dict]:
+    """
+    执行单个 Sheet 的 SQL 查询
+
+    Args:
+        db: 数据库客户端
+        query_builder: SQL 构建器
+        sheet_config: Sheet 配置
+        sql_dir: SQL 文件目录
+
+    Returns:
+        查询结果字典，或 None（静态 Sheet）
+    """
+    sheet_name = sheet_config.get("name", "")
+    sql_file = sheet_config.get("sql_file")
+    sheet_type = sheet_config.get("type", "")
+
+    # 静态 Sheet 无需 SQL
+    if sheet_type == "static_guide" or not sql_file:
+        return None
+
+    sql_path = os.path.join(sql_dir, sql_file)
+    if not os.path.exists(sql_path):
+        logging.warning(f"SQL file not found for sheet '{sheet_name}': {sql_path}")
+        return None
+
+    try:
+        queries = query_builder.parse_sql_file(sql_path)
+        if not queries:
+            logging.warning(f"No queries found in {sql_path}")
+            return None
+
+        results = {}
+        for query_name, sql in queries.items():
+            logging.info(f"Executing [{sheet_name}] query '{query_name}' ...")
+            try:
+                rows = db.execute(sql)
+                results[query_name] = rows
+                logging.info(f"  -> {len(rows)} rows")
+            except Exception as e:
+                logging.error(f"  -> FAILED: {e}")
+                results[query_name] = []
+
+        return results
+
+    except Exception as e:
+        logging.error(f"Failed to execute SQL for sheet '{sheet_name}': {e}")
+        return None
+
+
+# Sheet 名称到 data_map key 的映射（与 report_generator.py 中的方法名对应）
+_SHEET_KEY_MAP = {
+    "汇总总览 Overview": "overview",
+    "2 收货 Receiving": "container",
+    "3 零售发货 Retail": "retail",
+    "4 批发客户发货 Wholesale": "wholesale",
+    "5 领用部门 Requisition": "requisition",
+    "6 退货(门店) Returns": "returns_store",
+    "7 退货(批发) Wholesale": "returns_wholesale",
+    "8 退货(部门) Dept": "returns_dept",
+    "9 库存 Inventory": "inventory",
+    "10 呆滞库存 Slow-moving": "slow_moving",
+    "11 配送差异 Delivery Variance": "delivery_variance",
+    "12 配送满足率 Fill Rate": "fill_rate",
+    "13 配送满足率分析 Fill Rate Analysis": "fill_rate_analysis",
+    "14 每周作业监控 Weekly Operations": "weekly_ops",
+    "1 集装箱跟踪 Container Tracking": "container_tracking",
+}
+
+
+def _get_sheet_key(name: str) -> str:
+    """将 Sheet 名称映射为 report_generator 使用的 key"""
+    return _SHEET_KEY_MAP.get(name, name.lower().replace(" ", "_").replace("(", "").replace(")", ""))
+
+
+# 周报页在 config.sheets 中的 type 标识
+_WEEKLY_SHEET_TYPE = "weekly_ops"
+
+
+def _find_weekly_sheet(sheets_config: list) -> Optional[dict]:
+    """在 config.sheets 里找出周报页（type = weekly_ops）"""
+    for s in sheets_config or []:
+        if s.get("type") == _WEEKLY_SHEET_TYPE:
+            return s
+    return None
+
+
+def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
+    """
+    执行周报任务 — 只跑 weekly_ops 这一页，产出**独立**的周报 Excel 并单独发一封邮件。
+
+    与日报完全独立：不生成日报工作簿，也不需要日报任何数据。
+    """
+    logger = logging.getLogger(__name__)
+    logger.info("=" * 60)
+    logger.info("Weekly report job started")
+
+    start_time = time.time()
+
+    try:
+        # 1. 数据库
+        db = DBClient(config["database"])
+        if not db.health_check():
+            raise ConnectionError("Database health check failed")
+
+        # 2. 查询构建器（周区间由基准日推算，与日报同口径）
+        report_config = config.get("report", {}) or {}
+        weekly_config = config.get("weekly", {}) or {}
+        today_scope = report_config.get("today_scope", "current")
+        app_tz = config.get("timezone") or config.get("schedule", {}).get("timezone", "Asia/Muscat")
+        query_builder = QueryBuilder(today_scope=today_scope, base_date=base_date, tz_name=app_tz)
+        date_params = query_builder.get_date_params()
+        logger.info(
+            f"Business timezone: {app_tz} | Last week: "
+            f"{date_params['LAST_WEEK_START']} ~ {date_params['LAST_WEEK_END']}"
+        )
+
+        report_date_str = date_params["TODAY_DATE"]
+        report_date_obj = datetime.strptime(report_date_str, "%Y-%m-%d").date()
+        week_start, week_end = last_week_range(report_date_obj)
+
+        # 3. 只执行周报那一页的 SQL
+        sql_dir = _abs("sql")
+        sheet_cfg = _find_weekly_sheet(config.get("sheets", []))
+        if not sheet_cfg:
+            raise RuntimeError("config.sheets 中找不到 type=weekly_ops 的页，无法生成周报")
+        data = execute_sheet_sql(db, query_builder, sheet_cfg, sql_dir)
+        if data is None:
+            raise RuntimeError("周报 SQL 未取到数据（检查 sql/ 下的周报文件是否存在）")
+        sheet_data_map = {_get_sheet_key(sheet_cfg.get("name", "")): data}
+
+        # 4. 生成独立周报 Excel
+        output_dir = (weekly_config.get("output_dir")
+                      or report_config.get("output_dir")
+                      or str(app_paths.artifacts_dir()))
+        generator = ReportGenerator(output_dir=output_dir, config=report_config)
+        excel_path = generator.generate_weekly_report(
+            sheet_data_map=sheet_data_map,
+            report_date=report_date_obj,
+            filename_template=weekly_config.get("filename_template"),
+        )
+        logger.info(f"Weekly Excel generated: {excel_path}")
+
+        # 5. 发送周报邮件（独立主题 + 独立正文 + 独立收件人，可覆盖）
+        email_config = dict(config.get("email", {}) or {})
+        to_list = weekly_config.get("to") or email_config.get("to")
+        cc_list = weekly_config.get("cc", email_config.get("cc", []))
+
+        if skip_email:
+            logger.info("Skip email (--no-email). Weekly Excel path: %s", excel_path)
+        elif email_config.get("smtp_host") and to_list:
+            sender = MailSender(email_config)
+            ok = sender.send_report(
+                attachment_path=excel_path,
+                report_date=f"{week_start:%Y-%m-%d} ~ {week_end:%Y-%m-%d}",
+                to_override=to_list,
+                cc_override=cc_list,
+                subject_template=weekly_config.get(
+                    "subject_template", "[物流运营周报] {date}"
+                ),
+                body_override=build_weekly_mail_body(data, week_start, week_end),
+            )
+            if ok:
+                logger.info("Weekly email sent successfully")
+            else:
+                logger.error("Weekly email sending failed")
+        else:
+            logger.warning("Email not configured, skipping weekly email")
+
+        # 6. 清理旧周报文件（只删周报，不碰日报）
+        retention_days = int(weekly_config.get("retention_days", 30))
+        if retention_days > 0:
+            cleanup_old_files(output_dir, retention_days, prefix="Warehouse_Operations_Weekly_")
+
+        db.close()
+
+        logger.info(f"Weekly job finished in {time.time() - start_time:.2f}s")
+        logger.info("=" * 60)
+
+    except Exception as e:
+        logger.exception(f"Weekly job failed: {e}")
+        raise
+
+
+
+def run_daily_job(config: dict, skip_email: bool = False, base_date=None):
+    """执行日报任务"""
+    logger = logging.getLogger(__name__)
+    logger.info("=" * 60)
+    logger.info("Daily report job started")
+
+    start_time = time.time()
+
+    try:
+        # 1. 初始化数据库连接
+        db_config = config["database"]
+        db = DBClient(db_config)
+        if not db.health_check():
+            raise ConnectionError("Database health check failed")
+
+        # 2. 初始化查询构建器
+        report_config = config.get("report", {})
+        weekly_config = config.get("weekly", {}) or {}
+        today_scope = report_config.get("today_scope", "current")
+        # 业务时区：优先顶层 timezone，其次 schedule.timezone
+        app_tz = config.get("timezone") or config.get("schedule", {}).get("timezone", "Asia/Muscat")
+        query_builder = QueryBuilder(today_scope=today_scope, base_date=base_date, tz_name=app_tz)
+        date_params = query_builder.get_date_params()
+        logger.info(f"Business timezone: {app_tz} | Date params: {date_params}")
+
+        # 报表基准日：与「今日」口径保持一致
+        #   today_scope = current   -> 当天（20:00 定时任务）
+        #   today_scope = yesterday -> T-1（凌晨定时任务）
+        # 文件名、Sheet 标题、邮件主题均使用该日期，避免口径与标题不一致
+        report_date_str = date_params["TODAY_DATE"]
+        report_date_obj = datetime.strptime(report_date_str, "%Y-%m-%d").date()
+
+        # 3. 执行各 Sheet SQL
+        sql_dir = _abs("sql")
+        sheets_config = config.get("sheets", [])
+        # 周报已独立成单独文件/单独邮件，日报里是否还留一份由配置决定（默认保留）
+        include_weekly = weekly_config.get("include_in_daily", True)
+        sheet_data_map = {}
+
+        for sheet_cfg in sheets_config:
+            if not include_weekly and sheet_cfg.get("type") == _WEEKLY_SHEET_TYPE:
+                logger.info("Skip weekly sheet in daily workbook (weekly.include_in_daily = false)")
+                continue
+            name = sheet_cfg.get("name", "")
+            data = execute_sheet_sql(db, query_builder, sheet_cfg, sql_dir)
+            if data is not None:
+                key = _get_sheet_key(name)
+                sheet_data_map[key] = data
+
+        # 4. 生成 Excel
+        output_dir = report_config.get("output_dir") or str(app_paths.artifacts_dir())
+        generator = ReportGenerator(output_dir=output_dir, config=report_config)
+        excel_path = generator.generate_full_report(
+            sheet_data_map=sheet_data_map,
+            report_date=report_date_obj,
+        )
+        logger.info(f"Excel generated: {excel_path}")
+
+        # 5. 发送邮件
+        email_config = config.get("email", {})
+        if skip_email:
+            logger.info("Skip email (--no-email). Excel path: %s", excel_path)
+        elif email_config.get("smtp_host") and email_config.get("to"):
+            sender = MailSender(email_config)
+            success = sender.send_report(
+                attachment_path=excel_path,
+                report_date=report_date_str,
+            )
+            if success:
+                logger.info("Email sent successfully")
+            else:
+                logger.error("Email sending failed")
+        else:
+            logger.warning("Email not configured, skipping send")
+
+        # 6. 清理旧文件（只删日报，周报由周报任务自己按自己的保留期清理）
+        retention_days = report_config.get("retention_days", 7)
+        if retention_days > 0:
+            cleanup_old_files(output_dir, retention_days, prefix="Warehouse_Operations_Daily_")
+
+        # 7. 关闭数据库
+        db.close()
+
+        elapsed = time.time() - start_time
+        logger.info(f"Job finished in {elapsed:.2f}s")
+        logger.info("=" * 60)
+
+    except Exception as e:
+        logger.exception(f"Job failed: {e}")
+        raise
+
+
+def cleanup_old_files(directory: str, days: int, prefix: Optional[str] = None):
+    """
+    清理超过保留天数的旧文件
+
+    Args:
+        directory: 目录
+        days: 保留天数
+        prefix: 只清理文件名以此开头的文件（如 "Warehouse_Operations_Weekly_"）。
+                日报与周报共用一个输出目录时必须传，否则会互相删掉对方的文件。
+    """
+    if not os.path.exists(directory):
+        return
+
+    cutoff = datetime.now() - timedelta(days=days)
+    count = 0
+    for filename in os.listdir(directory):
+        if prefix and not filename.startswith(prefix):
+            continue
+        filepath = os.path.join(directory, filename)
+        if os.path.isfile(filepath):
+            mtime = datetime.fromtimestamp(os.path.getmtime(filepath))
+            if mtime < cutoff:
+                try:
+                    os.remove(filepath)
+                    count += 1
+                except Exception as e:
+                    logging.warning(f"Failed to remove old file {filepath}: {e}")
+
+    if count > 0:
+        logging.info(f"Cleaned up {count} old files (>{days} days, prefix={prefix or '*'})")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Warehouse Daily / Weekly Report Service")
+    parser.add_argument(
+        "--config", "-c",
+        default=None,
+        help="Path to the single config file "
+             "(default: sce/config.yml; frozen: config.yml next to main.exe)",
+    )
+    parser.add_argument(
+        "--run-now", "-r",
+        action="store_true",
+        help="Run the job immediately and exit (do not start scheduler)",
+    )
+    parser.add_argument(
+        "--weekly", "-w",
+        action="store_true",
+        help="Run the WEEKLY report job (separate Excel + separate email) instead of the daily one",
+    )
+    parser.add_argument(
+        "--base-date", "-d",
+        default=None,
+        help="报表基准日 YYYY-MM-DD（默认取业务时区的今天）。用于补生成历史日期；"
+             "周报的周区间由它推算（上周一~上周日）",
+    )
+    parser.add_argument(
+        "--test-email", "-t",
+        action="store_true",
+        help="Test SMTP connection only",
+    )
+    parser.add_argument(
+        "--test-db",
+        action="store_true",
+        help="Test database connection only",
+    )
+    parser.add_argument(
+        "--no-email",
+        action="store_true",
+        help="Generate Excel only, do not send email (use with --run-now)",
+    )
+    args = parser.parse_args()
+
+    # 加载唯一配置 (不传 --config 时由 sce.config 定位默认路径)
+    config = load_config(args.config)
+    cfg_display = args.config or app_config.default_config_path()
+
+    # 设置日志
+    setup_logging(config)
+    logger = logging.getLogger(__name__)
+    logger.info(f"Config loaded from {cfg_display}")
+    # 兼容: 当前配置为明文, unresolved_vars() 恒为空; 仅在有人重新引入 ${...} 时提示
+    missing_vars = app_config.unresolved_vars()
+    if missing_vars:
+        logger.warning("以下占位符未被替换(请改回明文或补环境变量): %s",
+                       ", ".join(sorted(missing_vars)))
+
+    # 基准日（可选）
+    base_date = None
+    if args.base_date:
+        try:
+            base_date = datetime.strptime(args.base_date, "%Y-%m-%d").date()
+        except ValueError:
+            logger.error(f"Invalid --base-date: {args.base_date} (expected YYYY-MM-DD)")
+            sys.exit(2)
+        logger.info(f"Base date overridden: {base_date}")
+
+    # 测试模式
+    if args.test_db:
+        db = DBClient(config["database"])
+        if db.health_check():
+            print("Database connection: OK")
+        else:
+            print("Database connection: FAILED")
+            sys.exit(1)
+        db.close()
+        return
+
+    if args.test_email:
+        email_config = config.get("email", {})
+        sender = MailSender(email_config)
+        if sender.test_connection():
+            print("SMTP connection: OK")
+        else:
+            print("SMTP connection: FAILED")
+            sys.exit(1)
+        return
+
+    # 立即执行模式
+    if args.run_now:
+        if args.weekly:
+            run_weekly_job(config, skip_email=args.no_email, base_date=base_date)
+        else:
+            run_daily_job(config, skip_email=args.no_email, base_date=base_date)
+        return
+
+    # ------------------------------------------------------------------
+    # 常驻调度已统一到项目根 main.py -> sce.run (schedule 库)。
+    # 本模块不再启动独立的调度进程 (原基于 APScheduler 的 scheduler.py 已删除),
+    # 避免出现两个调度器各自跑一套任务。
+    # 日报/周报时间请在 sce/run.py 的 SCHEDULE_CONFIG 中配置。
+    # ------------------------------------------------------------------
+    schedule_config = config.get("schedule", {})
+    weekly_config = config.get("weekly", {}) or {}
+    logger.info("常驻调度已统一, 本模块不再启动独立调度进程。")
+    print()
+    print("=" * 70)
+    print("常驻调度已统一到项目根目录 main.py (sce.run / schedule 库)。")
+    print()
+    print("  启动统一入口:  python main.py")
+    print("  手动生成日报:  python main.py --report daily")
+    print("  手动生成周报:  python main.py --report weekly")
+    print("  本模块立即跑:  python -m sce.order_inventory.main --run-now --no-email")
+    print()
+    print("日报/周报时间请在 sce/run.py 的 SCHEDULE_CONFIG 里配置")
+    print(f"  (参考 config.yml: 日报 cron='{schedule_config.get('cron', '0 20 * * *')}', "
+          f"周报 cron='{weekly_config.get('cron', '0 9 * * 1')}')")
+    print("=" * 70)
+
+
+if __name__ == "__main__":
+    main()

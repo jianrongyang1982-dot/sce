@@ -1,0 +1,325 @@
+# -*- coding: utf-8 -*-
+"""
+统一调度入口 (schedule 库) -- 单一进程同时调度「数据同步」和「报表」两类任务。
+
+用法 (推荐从项目根目录运行 main.py):
+  python main.py                       常驻调度 (17 条: 13 个同步服务 + 4 个报表任务)
+  python main.py --list                列出所有服务 + 报表任务 + 调度计划
+  python main.py --report wms_daily     手动生成明细日报 (dd 迁入, 6 页)
+  python main.py --report wms_efficiency 手动生成作业效率报表 (dd 迁入, 4 页)
+  python main.py --wms-daily --wms-dry-run  离线样例出表 (不连库不发信)
+  python main.py --wms-check          只读部署预检
+  python main.py --service DWD_Outbound        手动执行单个同步服务
+  python main.py --all                 手动执行所有 enabled 同步服务
+  python main.py --report daily        手动生成日报
+  python main.py --report weekly       手动生成周报
+
+  等价写法: python -m sce.run <同上参数>
+
+凭据: 数据库口令与邮箱授权码已明文写在 sce/config.yml 的
+  database.password / email.smtp_password, 不再依赖 DB_PASSWORD / SMTP_PASSWORD
+  环境变量, 启动时无需额外设置。该文件含明文口令, 请限制访问权限。
+
+调度配置: 全部在下方 SCHEDULE_CONFIG 中修改, 无需改服务模块或报表模块。
+  两类条目:
+    {"service": "服务名", ...}   数据同步任务 (engine.execute_service)
+    {"report": "daily"/"weekly", ...}  报表任务 (sce.order_inventory)
+"""
+import sys
+import os
+import time
+
+import schedule
+
+# 确保能 import sce.engine 和 services
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+
+# 项目根目录 (sce 的上级) 也加入 path, 以便 `python -m sce.run` 方式运行
+PROJECT_ROOT = os.path.dirname(APP_DIR)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+import sce.engine as engine
+import sce.report_jobs as report_jobs
+from sce import config as app_config
+
+# ----------------------------------------------------------------------------
+# 统一调度配置 (单一 schedule 实例, 单一死循环)
+#
+# 条目格式:
+#   {"service": "服务名", ...}              数据同步任务
+#   {"report": "daily" / "weekly", ...}     报表任务
+#
+# 调度规则 (两类任务通用):
+#   type: "daily"    每天 at "HH:MM"
+#   type: "weekly"   每周 at "HH:MM", day: "monday"/"tuesday"/...
+#   type: "interval" 每 N 单位
+#       unit:  "seconds" / "minutes" / "hours"
+#       value: 数值, 例如 5 表示每 5 分钟
+#
+# 增减任务只需在此添加/删除条目, 引擎自动按名查找 services/ 中的模块。
+# ----------------------------------------------------------------------------
+SCHEDULE_CONFIG = [
+    # 修复: 原 "typ2e" 为拼写错误, 会静默 fallback 成 daily, 现改回 "type"
+    {"service": "DWD_Outbound", "type": "daily", "at": "08:32"},
+
+    # ===== CSV (converge.csv) 生成的 11 个服务, 填时间即可启用 =====
+    # --- 出库 ---
+    {"service": "DWD_Outbound_Dept",          "type": "interval", "unit": "minutes", "value": 5},
+    {"service": "DWD_Outbound_Whole",         "type": "interval", "unit": "minutes", "value": 5},
+    # --- 出货在途 ---
+    {"service": "DWD_Outbound_Retail_Way",     "type": "interval", "unit": "minutes", "value": 5},
+    {"service": "DWD_Outbound_Whole_Way",      "type": "interval", "unit": "minutes", "value": 5},
+    {"service": "DWD_Outbound_Dept_Way",       "type": "interval", "unit": "minutes", "value": 5},
+    # --- 客户退货 ---
+    {"service": "DWD_Return_Retail",           "type": "interval", "unit": "minutes", "value": 5},
+    {"service": "DWD_Return_WholeSale",        "type": "interval", "unit": "minutes", "value": 5},
+    {"service": "DWD_Return_Dept",             "type": "interval", "unit": "minutes", "value": 5},
+    # --- 配送差异差异 ---
+    {"service": "DWD_Discrepancy",            "type": "interval", "unit": "minutes", "value": 5},
+    {"service": "DWD_Discrepancy_Outbound",    "type": "interval", "unit": "minutes", "value": 5},
+    # --- 入库 / 拣货 ---
+    {"service": "DWD_Inbount",                 "type": "interval", "unit": "minutes", "value": 5},
+    {"service": "DWD_Pick",                    "type": "interval", "unit": "minutes", "value": 5},
+
+    # ===== 报表任务 (sce.order_inventory) =====
+    # 时间沿用原 schedule.cron="0 20 * * *" / weekly.cron="0 9 * * 1"
+    # 生成 Excel 并按唯一配置 config.yml 的 email 段发送邮件; 不需要发邮件时可加 "skip_email": True
+    {"report": "daily",  "type": "daily",  "at": "20:00"},
+    {"report": "weekly", "type": "weekly", "day": "monday", "at": "09:00"},
+
+    # ===== wms_daily (由 Desktop/dd 迁入): 6 页明细日报 + 4 页效率报表 =====
+    # 两封独立邮件 / 两个独立附件，时间沿用原 dd 的 21:00
+    {"report": "wms_daily",      "type": "daily", "at": "09:00"},
+    {"report": "wms_efficiency", "type": "daily", "at": "20:00"},
+]
+
+
+def run_task(task_name, task_func):
+    """统一的任务执行包装 (含异常捕获), 单任务失败不影响其他调度任务。"""
+    print(f"开始执行任务: {task_name}")
+    try:
+        task_func()
+        print(f"任务 {task_name} 执行成功完成。")
+    except Exception as e:
+        print(f"任务 {task_name} 执行期间发生错误: {e}")
+
+
+def build_job(cfg):
+    """
+    把一条 SCHEDULE_CONFIG 转成 (任务显示名, 可执行函数)。
+    service 条目 -> engine.execute_service
+    report  条目 -> report_jobs.run_daily / run_weekly
+    """
+    if "report" in cfg:
+        kind = cfg["report"]
+        if kind not in report_jobs.REPORT_TASKS:
+            return None, None
+        disp_name, fn = report_jobs.REPORT_TASKS[kind]
+        skip_email = bool(cfg.get("skip_email", False))
+        job = lambda _n=disp_name, _f=fn, _s=skip_email: run_task(
+            _n, lambda: _f(skip_email=_s)
+        )
+        return f"{disp_name} (报表)", job
+
+    svc_name = cfg.get("service")
+    if not svc_name:
+        return None, None
+    job = lambda name=svc_name: run_task(name, lambda: engine.execute_service(name))
+    return f"{svc_name} (同步)", job
+
+
+def schedule_text(cfg):
+    """把调度规则格式化成可读文本 (用于 --list / 启动日志)。"""
+    stype = cfg.get("type", "daily")
+    if stype == "daily":
+        return f"每天 {cfg.get('at', '?')}"
+    if stype == "weekly":
+        return f"每周{cfg.get('day', 'monday')} {cfg.get('at', '?')}"
+    if stype == "interval":
+        return f"每 {cfg.get('value', 1)} {cfg.get('unit', 'minutes')}"
+    return f"未知类型 {stype}"
+
+
+def setup_schedule():
+    """根据 SCHEDULE_CONFIG 注册全部任务到同一个 schedule 实例。"""
+    registered = 0
+    for cfg in SCHEDULE_CONFIG:
+        disp_name, job = build_job(cfg)
+        if job is None:
+            label = cfg.get("report") or cfg.get("service") or "?"
+            print(f"  调度: {label} -> 无效条目, 跳过")
+            continue
+
+        stype = cfg.get("type", "daily")
+        if stype == "daily":
+            schedule.every().day.at(cfg["at"]).do(job)
+        elif stype == "weekly":
+            day_name = cfg.get("day", "monday")
+            day_method = getattr(schedule.every(), day_name, None)
+            if day_method:
+                day_method.at(cfg["at"]).do(job)
+            else:
+                print(f"  调度: {disp_name} -> 无效的星期 '{day_name}', 跳过")
+                continue
+        elif stype == "interval":
+            unit = cfg.get("unit", "minutes")
+            n = int(cfg.get("value", 1))
+            if unit == "minutes":
+                schedule.every(n).minutes.do(job)
+            elif unit == "hours":
+                schedule.every(n).hours.do(job)
+            else:
+                schedule.every(n).seconds.do(job)
+        else:
+            print(f"  调度: {disp_name} -> 未知类型 '{stype}', 跳过")
+            continue
+
+        registered += 1
+        print(f"  调度: {disp_name} -> {schedule_text(cfg)}")
+    return registered
+
+
+def main():
+    # 全项目统一日志: 无论走 --list / --service / --report / 常驻调度,
+    # 都先初始化主日志与 sql_error.log 两个 handler, 保证所有模块写同一组文件。
+    from sce.logging_setup import setup_logging
+    setup_logging()
+
+    args = sys.argv[1:]
+
+    # --list: 列出所有服务 + 报表任务 + 调度计划
+    if "--list" in args or "-l" in args:
+        services = engine.load_services()
+        print(f"\n[同步服务] 已加载 {len(services)} 个:")
+        print("-" * 80)
+        for svc in services:
+            print(f"  名称:     {svc.get('name', '?')}")
+            print(f"  业务单元: {svc.get('business_unit', '')}")
+            print(f"  启用:     {svc.get('enabled', True)}")
+            print(f"  目标表:   {svc.get('target_table', '')}")
+        print("-" * 80)
+
+        print(f"\n[报表任务] 子系统可用: {report_jobs.available()}")
+        for kind, (disp, _) in report_jobs.REPORT_TASKS.items():
+            print(f"  --report {kind:7s} -> {disp}")
+
+        print(f"\n[统一调度计划] 共 {len(SCHEDULE_CONFIG)} 条:")
+        print("-" * 80)
+        for cfg in SCHEDULE_CONFIG:
+            label = cfg.get("report") or cfg.get("service") or "?"
+            kind = "报表" if "report" in cfg else "同步"
+            print(f"  [{kind}] {label:32s} {schedule_text(cfg)}")
+        print("-" * 80)
+        return
+
+    # --service <name>: 手动执行单个同步服务
+    if "--service" in args:
+        idx = args.index("--service")
+        if idx + 1 >= len(args):
+            print("错误: --service 需要参数, 例如 --service DWD_Outbound")
+            sys.exit(1)
+        svc_name = args[idx + 1]
+        run_task(svc_name, lambda: engine.execute_service(svc_name))
+        return
+
+    # --report <daily|weekly|wms_daily|wms_efficiency>: 手动执行报表任务
+    if "--report" in args:
+        idx = args.index("--report")
+        if idx + 1 >= len(args):
+            print("错误: --report 需要参数 daily / weekly / wms_daily / wms_efficiency")
+            sys.exit(1)
+        kind = args[idx + 1]
+        if kind not in report_jobs.REPORT_TASKS:
+            print(f"错误: 未知报表任务 '{kind}', 可选: {list(report_jobs.REPORT_TASKS)}")
+            sys.exit(1)
+        disp, fn = report_jobs.REPORT_TASKS[kind]
+        # --no-email 可搭配使用, 只生成 Excel 不发邮件
+        skip_email = "--no-email" in args
+        run_task(disp, lambda: fn(skip_email=skip_email))
+        return
+
+    # --wms-check: 迁入子系统的只读部署预检 (库/表/时区/邮件, 不发信)
+    if "--wms-check" in args:
+        ok = report_jobs.run_wms_check()
+        sys.exit(0 if ok else 1)
+
+    # --wms-daily / --wms-efficiency: 手动执行 dd 迁入的两个报表任务
+    if "--wms-daily" in args or "--wms-efficiency" in args:
+        dry = "--wms-dry-run" in args
+        skip = "--no-email" in args or dry
+        if "--wms-daily" in args:
+            run_task("WMS_Daily_Detail_Report",
+                     lambda: report_jobs.run_wms_daily(skip_email=skip, dry_run=dry))
+        if "--wms-efficiency" in args:
+            run_task("WMS_Efficiency_Report",
+                     lambda: report_jobs.run_wms_efficiency(skip_email=skip, dry_run=dry))
+        return
+
+    # --all: 手动执行所有 enabled 同步服务
+    if "--all" in args:
+        engine.run_all()
+        return
+
+    # 默认: 单一进程常驻调度 (同步服务 + 报表任务)
+    print("=== 统一调度管理器 (schedule) ===")
+    print(f"时区: {engine.TIMEZONE}")
+    print(f"数据库: {engine.DATABASE.get('host')}:{engine.DATABASE.get('port')}/{engine.DATABASE.get('database')}")
+    print(f"调度条目: {len(SCHEDULE_CONFIG)} 条 (同步 + 报表)")
+    print(f"报表子系统: {'可用' if report_jobs.available() else '不可用(报表任务将报错但不影响同步)'}")
+    print()
+
+    # 检查密码: 凭据已明文写入 config.yml, 这里只防空值 / 残留占位符
+    pwd = engine.DATABASE.get("password", "")
+    if not pwd or (pwd.startswith("${") and pwd.endswith("}")):
+        print("警告: config.yml 的 database.password 为空或仍是 ${...} 占位符,")
+        print("       请把数据库口令明文填进 sce/config.yml 后再启动。")
+        sys.exit(1)
+
+    # 兼容: 若以后重新引入 ${...} 占位符, 未解析的变量名仍在此提示
+    other_missing = app_config.unresolved_vars() - {"DB_PASSWORD"}
+    if other_missing:
+        print("警告: 以下占位符未被替换, 对应功能可能不可用: "
+              + ", ".join(sorted(other_missing)))
+
+    # 加载服务列表 (验证可用性)
+    services = engine.load_services()
+    if not services:
+        print("未找到任何服务模块 (services/*.py), 退出。")
+        sys.exit(1)
+
+    # 测试数据库连接
+    try:
+        conn = engine.get_connection()
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1")
+            cur.fetchone()
+        conn.close()
+        print("数据库连接: OK")
+    except Exception as e:
+        print(f"数据库连接失败: {e}")
+        sys.exit(1)
+
+    # 注册调度 (全部任务共用同一个 schedule 实例和同一个死循环)
+    print()
+    print("统一调度已启动，正在等待设定时间...")
+    n = setup_schedule()
+    print(f"\n共注册 {n} 个定时任务。")
+    print()
+
+    # 单一死循环负责调度所有任务
+    try:
+        while True:
+            schedule.run_pending()
+            time.sleep(1)
+    except (KeyboardInterrupt, SystemExit):
+        print("\n已停止。")
+
+
+if __name__ == "__main__":
+    main()

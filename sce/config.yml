@@ -1,0 +1,409 @@
+# ============================================================================
+# sce 统一配置 (单一文件) -- 数据同步 + 仓库运营日报/周报
+# ============================================================================
+# 由原 sce/config.yml 与 sce/order_inventory/config/config.yaml 合并而来:
+#   - timezone / database : 合并为一份, 同步引擎与报表共用同一 OceanBase 连接
+#   - email / report / sheets / weekly / schedule / logging : 报表侧原有段落
+#
+# 凭据直接以明文写在下方 database.password / email.smtp_password,
+# 不再使用 ${DB_PASSWORD} / ${SMTP_PASSWORD} 环境变量占位符替换。
+# 本文件含明文口令, 请限制文件访问权限, 不要提交到公开版本库。
+#
+# 注意: schedule.cron / weekly.cron 仅为历史参考, 实际调度统一在
+#       sce/run.py 的 SCHEDULE_CONFIG 中配置。
+#
+# 产物相对路径 (report/weekly.output_dir, logging.file, wms_daily.output_dir)
+# 统一以 sce.paths.artifacts_dir() 为基准: 开发 sce/output/, 打包 exe 同级 output/。
+# 日志 report.log 与全部报表 xlsx 都落在同一个目录;
+# sql/ 等代码资源仍按各包自身目录定位, 与本基准无关。
+# ============================================================================
+
+timezone: "Asia/Muscat"
+
+database:
+  type: oceanbase
+  host: "80.238.234.89"
+  port: 6883
+  user: "wms@roc#rocob"
+  password: "VxY1)eWms#|:@Oh4Hn%k"
+  database: "iscewmsdb"
+  charset: "utf8mb4"
+  query_timeout: 60000              # ms -> SET SESSION MAX_EXECUTION_TIME
+  pool_size: 2
+  server_timezone: "Asia/Muscat"
+  session_time_zone: "+04:00"       # 马斯喀特 UTC+4
+  connect_timeout: 15
+
+# --------------------------------------------------------------------------
+# 报表侧配置 (原 sce/order_inventory/config/config.yaml)
+# --------------------------------------------------------------------------
+
+
+# ---------- 数据源表映射（根据 DDL 登记） ----------
+# 核心数据源:
+#   iscewmsdb.dwd_inbount: 入库/集装箱到货
+#   iscewmsdb.dwd_outbound: 出库/零售/批发/领用
+#   iscewmsdb.dwd_return: 返配/退货
+#   iscewmsdb.dwd_discrepancy: 配送差异
+#   iscewmsdb.invcellqty + iscewmsdb.cmcell: 库存/呆滞库存
+# 已登记表结构:
+#   dwd_inbount: 入库/集装箱到货 (Sheet_Date date, Container_No, Brand_ID, Brand_Name, Sheet_ID, sheet_type, Order_Qty, Packing_Qty)
+#   dwd_outbound: 出库/零售/批发/领用 (Sheet_Date date 单据日, Allocate_Date date 配货日, Brand_ID, Brand_Name, Sheet_ID, Seq_ID, Document_Type, Store_ID, Store_Name, Order_Qty, Allocate_Qty, Delivery_Qty)
+#   注: 零售/批发/领用三页按 Allocate_Date（配货日）归集，其余页面按 Sheet_Date
+#   dwd_return: 退货 (Sheet_Date date, Brand_ID, Brand_Name, Sheet_ID, Seq_ID, Document_Type, Store_ID, Store_Name, Item_No, Item_Name, Unit, Order_Qty)
+
+# ---------- 邮件配置 ----------
+email:
+  # SMTP 服务器（需根据实际邮箱服务商确认）
+  # 常见配置：
+  #   Office 365: smtp.office365.com:587 (STARTTLS)
+  #   阿里云企业邮箱: smtp.mxhichina.com:465 (SSL)
+  #   腾讯企业邮箱: smtp.exmail.qq.com:465 (SSL)
+  # 163 邮箱配置: smtp.163.com:465 (SSL)
+  smtp_host: "smtp.163.com"
+  smtp_port: 465
+  smtp_user: "yangjianrong1982@163.com"
+  smtp_password: "RZcviv8HYGHeFJ5b"
+  # 是否使用 TLS/STARTTLS
+  use_tls: false
+  # 是否使用 SSL（端口 465 时设为 true）
+  use_ssl: true
+  from_address: "yangjianrong1982@163.com"
+  # 收件人列表
+  to:
+    - "wmsp.manager@mumuso.ae"
+  # 抄送人列表（可选）
+  cc: []
+  # 邮件主题模板，支持 {date} 占位符
+  subject_template: "[物流运营日报表] {date}"
+
+# ---------- 报表配置 ----------
+report:
+  # Excel 文件名模板
+  filename_template: "Warehouse_Operations_Daily_{date}.xlsx"
+  # 输出目录（相对统一产物目录 sce/output/）; "." = 直接落在该目录, 与日志同目录
+  output_dir: "."
+  # 本地文件保留天数（0 = 不清理）
+  retention_days: 7
+  # 今日口径: "current" = 当天截至当前时刻, "yesterday" = T-1 自然日
+  # 定时任务 20:00 执行 -> 用 "current"，「今日」即当天，当天数据已基本产生
+  # 若将来改为凌晨（如 02:00）执行，需改成 "yesterday"
+  today_scope: "current"
+  # 近 12 个月是否包含本月 MTD
+  include_current_month_in_12m: true
+  # 品牌排序方式: "code" 按编码, "name" 按名称
+  brand_sort_by: "code"
+
+# ---------- Sheet SQL 映射 ----------
+# 每个 Sheet 对应一个 SQL 文件（位于 ./sql/ 目录）
+# SQL 文件需由业务/DBA 提供并填入真实字段名
+sheets:
+  - name: "使用说明 Guide"
+    sql_file: null
+    # 此 Sheet 为静态说明页，无需 SQL
+    type: static_guide
+
+  - name: "汇总总览 Overview"
+    sql_file: "sheet_02_overview.sql"
+    type: summary
+
+  - name: "1 集装箱跟踪 Container Tracking"
+    sql_file: "sheet_16_container_tracking.sql"
+    type: container_tracking
+    table: "imchecksum + imchecksumitem + imimport + imimportitem + bmgoodsowner + bmbrand"
+    # 数据源：验收单主子表 + DHA/集装箱单 + PO 明细 + 品牌维表
+    # SQL 文件含一个查询 @query:container_tracking；一行 = 一张验收单 × 一个品牌
+    # 区间：滚动 30 天含当天（{{LAST_30_START}} ~ {{TODAY_DATE}}，与效率报表 last_n_days=30 同口径），
+    #       按单据首次验收日 Receive_Date = DATE(MIN(t2.editdate)) 在**外层**过滤，
+    #       避免跨日/跨月单据的验收数量被截断
+    # 状态：flag=0 → INSPECTING（未完成）/ flag=100 → COMPLETED（已完成）/ 99 作废排除；
+    #       同时保留原 SQL 的 ownerid NOT IN ('W90') 排除
+    # 版式：第一部分未完成 → 全部品牌连续显示、单一表头、不插空白行；
+    #       第二部分已完成 → 按品牌分块，块内自带表头、品牌编码/名称列纵向合并、块间留 1 个空白行
+    # 列：品牌编码 · 品牌名称 · 验收状态 · DHA单号 · Po单号(note 描述文本) · 集装箱号 ·
+    #     验收日期 · 开始验收时间 · 结束验收时间 · 关单时间 · PO数量 · 验收数量 · 差异数量
+
+  - name: "2 收货 Receiving"
+    sql_file: "sheet_03_container.sql"
+    type: brand_period_5col
+    table: "imchecksum + imchecksumitem + bmgoodsowner + bmbrand"
+    # 数据源改为验收单口径；按验收明细 operatedate(timestamp) 归集五时段（半开区间，含当天时分秒）
+    # SQL 文件含三个独立查询: brand_period(五时段品牌长表) + monthly_12m(近12月全品牌小计)
+    #   + monthly_12m_by_brand(近12月「月份 × 品牌」明细，供月度统计区按品牌分块转置，同 ③~⑧ 页版式)
+    # 月度区: A列品牌(同块纵向合并) / B列指标 / C~N=近12个月 / O=年度合计；块间留1个空白行，末块全品牌小计
+    # JOIN 按用户给定语法原样保留（bmgoodsowner 不去重、bmbrand 恒真条件），验收数量含重复累加
+    # 指标: 订单数 Order_Cnt、SKU数 Sku_Count、订单数量 Po_Qty、验收数量 Receive_Qty、差异数量 Dif_Qty
+    # 件数环比列 / WoW / MoM 汇总行基于「订单数量 Po_Qty」
+    metrics:
+      - Order_Cnt
+      - Sku_Count
+      - Po_Qty
+      - Receive_Qty
+      - Dif_Qty
+
+  - name: "3 零售发货 Retail"
+    sql_file: "sheet_04_retail.sql"
+    type: brand_period_5col
+    table: "dwd_outbound + dwd_pick"
+    doc_types: ["9123000", "9123008"]
+    # 指标: 店数、订单数、订单行数、订单数量、实际拣货箱数
+    # SQL 文件含三个独立查询: brand_period(五时段) + monthly_12m(近12月全品牌小计)
+    #   + monthly_12m_by_brand(近12月「月份 × 品牌」明细，供月度统计区按品牌分块转置)
+    # 月度区列: A=品牌(同一品牌块内纵向合并、块间留1个空白行) / B=指标名 / C~N=近12个月 / O=年度合计；④~⑧ 五页同此版式
+    # 注意: 品牌块的店数/订单数为品牌内去重，末块「全品牌小计」固定取 monthly_12m 口径
+    metrics:
+      - store_cnt
+      - order_cnt
+      - line_cnt
+      - qty
+      - pick_ctn
+    # 实际拣货箱数来自 dwd_pick（COUNT DISTINCT BoxNo），已接入真实数据
+
+  - name: "4 批发客户发货 Wholesale"
+    sql_file: "sheet_05_wholesale.sql"
+    # SQL 文件含三个独立查询: brand_period + monthly_12m + monthly_12m_by_brand（月度区按品牌分块转置，同 ③ Retail）
+    type: brand_period_5col
+    table: "dwd_outbound + dwd_pick"
+    doc_types: ["9123002"]
+    metrics:
+      - customer_cnt
+      - order_cnt
+      - line_cnt
+      - qty
+      - pick_ctn
+    # 实际拣货箱数来自 dwd_pick（COUNT DISTINCT BoxNo，9123002）
+
+  - name: "5 领用部门 Requisition"
+    sql_file: "sheet_06_requisition.sql"
+    # SQL 文件含三个独立查询: brand_period + monthly_12m + monthly_12m_by_brand（月度区按品牌分块转置，同 ③ Retail）
+    type: brand_period_5col
+    table: "dwd_outbound + dwd_pick"
+    doc_types: ["9123003"]
+    metrics:
+      - dept_cnt
+      - order_cnt
+      - line_cnt
+      - qty
+      - pick_ctn
+    # 实际拣货箱数来自 dwd_pick（COUNT DISTINCT BoxNo，9123003）
+
+  - name: "6 退货(门店) Returns"
+    sql_file: "sheet_07_returns_store.sql"
+    # SQL 文件含三个独立查询: brand_period + monthly_12m + monthly_12m_by_brand（月度区按品牌分块转置，同 ③ Retail）
+    type: brand_period_4col
+    table: "dwd_return"
+    doc_types: ["9112000"]
+    metrics:
+      - store_cnt
+      - order_cnt
+      - line_cnt
+      - qty
+
+  - name: "7 退货(批发) Wholesale"
+    sql_file: "sheet_08_returns_wholesale.sql"
+    # SQL 文件含三个独立查询: brand_period + monthly_12m + monthly_12m_by_brand（月度区按品牌分块转置，同 ③ Retail）
+    type: brand_period_4col
+    table: "dwd_return"
+    doc_types: ["9112001"]
+    metrics:
+      - customer_cnt
+      - order_cnt
+      - line_cnt
+      - qty
+
+  - name: "8 退货(部门) Dept"
+    sql_file: "sheet_09_returns_dept.sql"
+    # SQL 文件含三个独立查询: brand_period + monthly_12m + monthly_12m_by_brand（月度区按品牌分块转置，同 ③ Retail）
+    type: brand_period_4col
+    table: "dwd_return"
+    doc_types: ["9112003"]
+    metrics:
+      - dept_cnt
+      - order_cnt
+      - line_cnt
+      - qty
+
+  - name: "9 库存 Inventory"
+    sql_file: "sheet_10_inventory.sql"
+    type: inventory
+    # 数据源: invcellqty + cmcell + iscemdmdb.bmgoodsowner + iscemdmdb.bmbrand
+    # 说明: 实时库存快照，按品牌·存货地分组，无需日期过滤
+    #       SQL 文件含两个独立查询: inventory(库存明细，保持不变) + inventory_sku_count(按品牌去重品项数)
+    # 指标: Sku_Count(商品品项数), Inventory_Qty(库存数量), Inventory_Amount(库存金额，当前固定为0)
+
+  - name: "10 呆滞库存 Slow-moving"
+    sql_file: "sheet_11_slow_moving.sql"
+    type: slow_moving
+    # 数据源: invcellqty + cmcell + bmgoodsdc + bmgoodsowner + bmbrand
+    # 说明: 实时库存快照，按品牌统计各库龄段 SKU 数量
+    # 库龄段: 0-30天 / 31-90天 / 91-180天 / >180天
+    # 指标: Sku_Count(商品品项数), Aging_30_Bucket, Aging_90_Bucket, Aging_180_Bucket, More_Than_Aging_Bucket
+    # 注意: 统计的是 SKU 数量，非库存数量；deptid 过滤 '000000'
+
+  - name: "11 配送差异 Delivery Variance"
+    sql_file: "sheet_12_delivery_variance.sql"
+    type: brand_period_4col
+    table: "dwd_discrepancy"
+    # 说明: 按差异类型分三套完整纵向排列，各套含「品牌 × 五时段」+「月度统计按品牌分块转置」
+    #   ration_group: 1=短发 Short(Ration_Dif=1) / 2=超发 Over(Ration_Dif=2) /
+    #                 0=全部差异 All Variances(1+2, SQL 单独聚合去重指标, 用于与改造前对账)
+    #   月度块 A 列标签为「类型·品牌」组合, 块间留 1 空白行, 末块为该类型全品牌小计
+    # 指标: store_cnt(差异门店数), order_cnt(差异单数), line_cnt(差异行数), qty(差异数量)
+    # SQL 文件含三个独立查询: brand_period / monthly_12m / monthly_12m_by_brand
+    metrics:
+      - store_cnt
+      - order_cnt
+      - line_cnt
+      - qty
+
+  - name: "12 配送满足率 Fill Rate"
+    sql_file: "sheet_13_fill_rate.sql"
+    type: fill_rate
+    table: "dwd_outbound"
+    doc_types: ["9123000", "9123008"]
+    # 说明: 按门店·品牌·月份统计配送满足率
+    # 指标: ordered(订单数量), allocated(分配数量), delivered(配送数量)
+    #       alloc_fill_rate(分配满足率), deliv_fill_rate(配送满足率)
+    # 维度: Store_ID × Brand_ID × Month
+
+  - name: "13 配送满足率分析 Fill Rate Analysis"
+    sql_file: "sheet_14_fill_rate_analysis.sql"
+    type: fill_rate_analysis
+    table: "dwd_outbound"
+    doc_types: ["9123000", "9123008"]
+    # 说明: 门店 × 品牌 × 月份交叉矩阵（交叉表）
+    #       基础SQL与Sheet 13相同，程序端做透视处理
+    #       行: 门店·品牌, 列: 月份, 值: 配送满足率%
+
+  - name: "14 每周作业监控 Weekly Operations"
+    sql_file: "sheet_15_weekly_ops.sql"
+    type: weekly_ops
+    table: "imimportsum/imchecksum/iminstock/omexpsum/omdeliver"
+    # 说明: 数据范围固定为「上周一 ~ 上周日」（{{LAST_WEEK_START}} ~ {{LAST_WEEK_END}}）
+    #       行 = 周一~周日 + Total，列 = 入库收货 / 入库上架 / 拣货(行·件) / 出库 / 考勤
+    #       一个 SQL 文件内含 4 个 @query：
+    #         receiving_daily  入库收货（按收货日）
+    #         putaway_daily    入库上架（按上架作业日 operatedate）
+    #         picking_daily    拣货行数/件数（按单据日）
+    #         outbound_daily   出库箱数/门店数（按单据日）
+    #       考勤三列（Head Count / Working Hours / OT Hours）无 WMS 数据源，程序端留空
+
+# ---------- 周报配置（独立文件 + 独立邮件）----------
+# 周报是**单独的一个 Excel**（工作簿里只有「每周作业监控」一页）和**单独一封邮件**，
+# 与日报完全解耦：各自跑各自的 SQL、各自的文件名、各自的主题、各自的收件人。
+weekly:
+  # 是否参与定时调度（关掉则只保留日报，但手工 --weekly / GUI 仍可生成）
+  enabled: true
+  # 每周一 09:00 执行（上周一~周日的数据此时已齐）
+  cron: "0 9 * * 1"
+  # 文件名模板，{date} = 报表基准日 YYYYMMDD（不是周区间）
+  filename_template: "Warehouse_Operations_Weekly_{date}.xlsx"
+  # 输出目录，留空则沿用 report.output_dir
+  output_dir: null
+  # 邮件主题模板，{date} = 周区间，如 "2026-10-19 ~ 2026-10-25"
+  subject_template: "[物流运营周报] {date}"
+  # 收件人 / 抄送，留空则沿用 email.to / email.cc
+  to: []
+  cc: []
+  # 周报文件保留天数（只清理 Warehouse_Operations_Weekly_ 开头的文件，不碰日报）
+  retention_days: 30
+  # 日报工作簿里是否还保留一份「每周作业监控」页
+  #   false = 日报文件里不带（当前设置），周报只出现在独立的周报文件里
+  #   true  = 日报文件里也带这一页（旧行为，一份文件看全）
+  # 注意：false 时日报连这条 SQL 都不执行，日报工作簿固定 14 页。
+  include_in_daily: false
+
+# ---------- 调度配置 ----------
+schedule:
+  enabled: true
+  # Cron 表达式: 每天 20:00 执行（晚上 8 点）—— 日报
+  cron: "0 20 * * *"
+  # 时区（须与顶层 timezone 一致；Asia/Muscat = GMT+4）
+  timezone: "Asia/Muscat"
+  # 是否立即执行一次（用于测试）
+  run_on_start: false
+
+# ---------- 日志配置（全项目唯一）----------
+# 同步引擎 (sce.engine.write_log)、15 页日报/周报 (sce.order_inventory)、
+# 6+4 页明细/效率报表 (sce.wh_operation) 全部由 sce.logging_setup 写入本文件。
+# 与所有报表 xlsx 同目录: 开发 sce/output/，打包后 exe 同级 output/；
+# 不再生成 sce/logs/sce_*.log、db_sync_*.log 或 wh_operation/logs/wms_daily.log。
+logging:
+  level: INFO
+  format: "%(asctime)s [%(levelname)s] %(message)s"
+  file: "report.log"
+  max_bytes: 10485760  # 10MB
+  backup_count: 7
+
+# --------------------------------------------------------------------------
+# wms_daily: 由 Desktop/dd 迁入的「仓库运营明细日报 + 作业效率报表」
+#   注意: wms_daily 是本段的配置键(业务子系统名), 不是目录名; 代码在 sce/wh_operation/
+#   代码位置: sce/wh_operation/   (sce 下与 sce/order_inventory 平级的独立包)
+#   共用顶层 database / timezone / email (SMTP 账号、授权码、收件人的唯一来源)
+#   调度时间: sce/run.py 的 SCHEDULE_CONFIG (每天 21:00 两封, 各自独立附件与邮件)
+#   产物路径: 与其他报表共用统一产物目录 sce/output/（打包后 exe 同级 output/）
+# --------------------------------------------------------------------------
+wms_daily:
+  enabled: true
+  report_date_mode: "CURRENT_DAY"       # CURRENT_DAY | PREVIOUS_DAY
+  # 相对统一产物目录 sce/output/; "." = 与日志、日报/周报同目录
+  output_dir: "."
+  owner_filter: "W01"
+  retain_days: 90
+
+  # 顺序即 Sheet 顺序（第一项 = 工作簿第一个标签页）
+  sheets:
+    - key: picking_data
+      name: "每日拣货数据"
+      enabled: true
+      group_by_owner: true
+    - key: container_receiving
+      name: "集装箱收货"
+      enabled: true
+    - key: store_return
+      name: "门店退货验收"
+      enabled: true
+    - key: no_picking_location
+      name: "有库存无拣货位"
+      enabled: true
+    - key: po_no_picking_location
+      name: "有订单无拣货位"
+      enabled: true
+    - key: inv_item_not_in_pick_loc
+      name: "库存商品不在拣货位"
+      enabled: true
+
+  style:
+    enabled: false                     # false = 朴素表格
+    theme: "warehouse"
+    lang: "en_cn"                      # en_cn | cn_en | en | zh
+    font_name: "Microsoft YaHei"
+    font_size: 10
+    zebra: false
+    freeze_panes: true
+    auto_filter: true
+    total_row: true
+    highlight_rules: false
+    print_setup: true
+    sheet_tab_colors: false
+
+  mail:
+    # 收件人统一沿用顶层 email.to / email.cc；留空即不覆盖
+    to: []
+    cc: []
+    # 主题留空则沿用顶层 email.subject_template
+    subject: null
+
+  efficiency:
+    enabled: true
+    # 滚动一个月（含当天）：biz_date - (last_n_days - 1) ~ biz_date，含首尾共 30 天。
+    # 例：业务日 2026-11-04 → 2026-10-06 ~ 2026-11-04。改回月初至今用 date_range: "MTD"。
+    date_range: "LAST_N_DAYS"          # MTD | LAST_N_DAYS | CUSTOM
+    last_n_days: 30
+    low_rate_threshold: null
+    file_prefix: "Work Efficiency Report"
+    mail:
+      # 效率报表是滚动区间，主题用 {period}；收件人仍统一沿用顶层 email.to
+      subject: "作业效率报表 {period}"
+      to: []
+      cc: []
