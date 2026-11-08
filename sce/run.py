@@ -16,9 +16,11 @@
 
   等价写法: python -m sce.run <同上参数>
 
-凭据: 数据库口令与邮箱授权码已明文写在 sce/config.yml 的
-  database.password / email.smtp_password, 不再依赖 DB_PASSWORD / SMTP_PASSWORD
-  环境变量, 启动时无需额外设置。该文件含明文口令, 请限制访问权限。
+凭据: config.yml 只写 ${DB_PASSWORD} / ${SMTP_PASSWORD} 占位符, 不含真实值。
+  真实值由本机 .env (开发: 项目根; 打包: exe 同级) 或同名系统环境变量注入,
+  sce/config.py 在 load_config() 时自动加载。email.provider=smtp 走 SMTP 应用密码;
+  切回 gmail_api 时改用 sce/output/gmail_*.json 的 OAuth2 凭据。
+  .env / credentials.json / gmail_*.json 已被 .gitignore 忽略, 切勿提交或打进 exe。
 
 调度配置: 全部在下方 SCHEDULE_CONFIG 中修改, 无需改服务模块或报表模块。
   两类条目:
@@ -90,7 +92,7 @@ SCHEDULE_CONFIG = [
     # ===== 报表任务 (sce.order_inventory) =====
     # 时间沿用原 schedule.cron="0 20 * * *" / weekly.cron="0 9 * * 1"
     # 生成 Excel 并按唯一配置 config.yml 的 email 段发送邮件; 不需要发邮件时可加 "skip_email": True
-    {"report": "daily",  "type": "daily",  "at": "20:00"},
+    {"report": "daily",  "type": "daily",  "at": "22:38"},
     {"report": "weekly", "type": "weekly", "day": "monday", "at": "09:00"},
 
     # ===== wms_daily (由 Desktop/dd 迁入): 6 页明细日报 + 4 页效率报表 =====
@@ -274,17 +276,18 @@ def main():
     print(f"报表子系统: {'可用' if report_jobs.available() else '不可用(报表任务将报错但不影响同步)'}")
     print()
 
-    # 检查密码: 凭据已明文写入 config.yml, 这里只防空值 / 残留占位符
+    # 检查密码: .env / 环境变量注入后不得为空, 也不得残留 ${...} 占位符
     pwd = engine.DATABASE.get("password", "")
     if not pwd or (pwd.startswith("${") and pwd.endswith("}")):
-        print("警告: config.yml 的 database.password 为空或仍是 ${...} 占位符,")
-        print("       请把数据库口令明文填进 sce/config.yml 后再启动。")
+        print("警告: database.password 为空或仍是 ${DB_PASSWORD} 占位符,")
+        print("       请复制 .env.example 为 .env 并填入 DB_PASSWORD (开发放项目根,")
+        print("       打包放 exe 同级), 或设置同名系统环境变量后重启。")
         sys.exit(1)
 
-    # 兼容: 若以后重新引入 ${...} 占位符, 未解析的变量名仍在此提示
+    # 其它未解析的占位符 (例如 SMTP_PASSWORD) 同样在此提示
     other_missing = app_config.unresolved_vars() - {"DB_PASSWORD"}
     if other_missing:
-        print("警告: 以下占位符未被替换, 对应功能可能不可用: "
+        print("警告: 以下占位符未被替换, 请检查 .env / 系统环境变量, 对应功能可能不可用: "
               + ", ".join(sorted(other_missing)))
 
     # 加载服务列表 (验证可用性)

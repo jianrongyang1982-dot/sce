@@ -5,9 +5,12 @@
 #   - timezone / database : 合并为一份, 同步引擎与报表共用同一 OceanBase 连接
 #   - email / report / sheets / weekly / schedule / logging : 报表侧原有段落
 #
-# 凭据直接以明文写在下方 database.password / email.smtp_password,
-# 不再使用 ${DB_PASSWORD} / ${SMTP_PASSWORD} 环境变量占位符替换。
-# 本文件含明文口令, 请限制文件访问权限, 不要提交到公开版本库。
+# 本文件是可提交模板，不含任何真实口令 / 密钥 / token。
+# database.password / email.smtp_password 只写 ${DB_PASSWORD} / ${SMTP_PASSWORD} 占位符，
+# 真实值由本机 .env（开发: 项目根; 打包: exe 同级）或同名系统环境变量注入，均不入库。
+# .env / credentials.json / gmail_*.json 由 .gitignore 忽略，绝不提交、绝不打进 exe。
+# 把 email.provider 改回 gmail_api 可切到 OAuth2 回退通道，届时使用
+# email.gmail.client_secret_file / token_file 指向的两个 json 文件。
 #
 # 注意: schedule.cron / weekly.cron 仅为历史参考, 实际调度统一在
 #       sce/run.py 的 SCHEDULE_CONFIG 中配置。
@@ -25,7 +28,7 @@ database:
   host: "80.238.234.89"
   port: 6883
   user: "wms@roc#rocob"
-  password: "VxY1)eWms#|:@Oh4Hn%k"
+  password: "${DB_PASSWORD}"
   database: "iscewmsdb"
   charset: "utf8mb4"
   query_timeout: 60000              # ms -> SET SESSION MAX_EXECUTION_TIME
@@ -54,28 +57,49 @@ database:
 
 # ---------- 邮件配置 ----------
 email:
-  # SMTP 服务器（需根据实际邮箱服务商确认）
-  # 常见配置：
-  #   Office 365: smtp.office365.com:587 (STARTTLS)
-  #   阿里云企业邮箱: smtp.mxhichina.com:465 (SSL)
-  #   腾讯企业邮箱: smtp.exmail.qq.com:465 (SSL)
-  # 163 邮箱配置: smtp.163.com:465 (SSL)
-  smtp_host: "smtp.163.com"
+  # 发信通道（两套发送器共用本段：order_inventory 日报/周报、wh_operation WMS 日报/效率报表）
+  #   smtp      = 传统 SMTP 口令登录（当前使用，口令见下面 smtp_password）
+  #   gmail_api = Google OAuth2 + Gmail API（回退，凭据见下方 gmail 段）
+  # 只改 provider 即可切换通道；两套发送器自动分派，无需改代码或重新打包 exe。
+  provider: "smtp"
+
+  # SMTP 配置（当前通道）
+  #   Gmail 应用专用密码：16 位小写字母，填写时去掉 Google 页面显示时的空格；
+  #   需账号已开启两步验证，且该应用密码未被撤销。不要用账号登录密码。
+  #   465 + use_ssl: true，或 587 + use_tls: true，二选一，不要同时开启。
+  #   常见: Gmail smtp.gmail.com:465 (SSL) / Office 365 smtp.office365.com:587 (STARTTLS)
+  #        腾讯企业邮 smtp.exmail.qq.com:465 (SSL) / 阿里云 smtp.mxhichina.com:465 (SSL)
+  smtp_host: "smtp.gmail.com"
   smtp_port: 465
-  smtp_user: "yangjianrong1982@163.com"
-  smtp_password: "RZcviv8HYGHeFJ5b"
+  smtp_user: "jianrong.yang1982@gmail.com"
+  smtp_password: "${SMTP_PASSWORD}"
   # 是否使用 TLS/STARTTLS
   use_tls: false
   # 是否使用 SSL（端口 465 时设为 true）
   use_ssl: true
-  from_address: "yangjianrong1982@163.com"
-  # 收件人列表
+  from_address: "jianrong.yang1982@gmail.com"
+  # 收件人列表（按用户要求暂时不变）
   to:
     - "wmsp.manager@mumuso.ae"
   # 抄送人列表（可选）
   cc: []
   # 邮件主题模板，支持 {date} 占位符
   subject_template: "[物流运营日报表] {date}"
+
+  # Gmail API / OAuth2 凭据（回退通道，当前 provider=smtp 不生效；保留以便随时切回）
+  #   相对路径以 sce.paths.artifacts_dir() 为基准：开发 sce/output/，打包 exe 同级 output/；
+  #   也可写绝对路径。
+  #   client_secret_file: Google Cloud「桌面应用」OAuth 客户端凭据（含 client_secret）
+  #   token_file        : 一次浏览器授权后生成，含 refresh_token，可自动续期 access_token
+  #   两者均为敏感凭据，不要提交版本库、不要打进 exe。
+  #   切回 gmail_api 后，若 token 缺失/失效/被撤销，执行:
+  #     python -m sce.mail.gmail_auth（本机浏览器授权一次）
+  gmail:
+    client_secret_file: "gmail_client_secret.json"
+    token_file: "gmail_token.json"
+    scopes:
+      - "https://www.googleapis.com/auth/gmail.send"
+    user_id: "me"
 
 # ---------- 报表配置 ----------
 report:
@@ -119,6 +143,7 @@ sheets:
     # 状态：flag=0 → INSPECTING（未完成）/ flag=100 → COMPLETED（已完成）/ 99 作废排除；
     #       同时保留原 SQL 的 ownerid NOT IN ('W90') 排除
     # 版式：第一部分未完成 → 全部品牌连续显示、单一表头、不插空白行；
+    #       其中「验收日期距报表基准日 > 5 天」的行整行浅红填充 + 深红字（滞留预警，含状态列）；
     #       第二部分已完成 → 按品牌分块，块内自带表头、品牌编码/名称列纵向合并、块间留 1 个空白行
     # 列：品牌编码 · 品牌名称 · 验收状态 · DHA单号 · Po单号(note 描述文本) · 集装箱号 ·
     #     验收日期 · 开始验收时间 · 结束验收时间 · 关单时间 · PO数量 · 验收数量 · 差异数量
@@ -339,7 +364,7 @@ logging:
 # wms_daily: 由 Desktop/dd 迁入的「仓库运营明细日报 + 作业效率报表」
 #   注意: wms_daily 是本段的配置键(业务子系统名), 不是目录名; 代码在 sce/wh_operation/
 #   代码位置: sce/wh_operation/   (sce 下与 sce/order_inventory 平级的独立包)
-#   共用顶层 database / timezone / email (SMTP 账号、授权码、收件人的唯一来源)
+#   共用顶层 database / timezone / email (Gmail OAuth2 凭据、发件/收件人的唯一来源)
 #   调度时间: sce/run.py 的 SCHEDULE_CONFIG (每天 21:00 两封, 各自独立附件与邮件)
 #   产物路径: 与其他报表共用统一产物目录 sce/output/（打包后 exe 同级 output/）
 # --------------------------------------------------------------------------

@@ -12,7 +12,9 @@
   - 产物 (日志 + 全部报表 xlsx) 统一写 sce.paths.artifacts_dir():
     开发 sce/output/, 打包后 exe 同级 output/, 与 wh_operation 报表同目录
 因此从任意工作目录启动都能正确定位资源, 不会污染项目根目录。
-凭据(数据库口令 / 邮箱授权码)已明文写在 config.yml, 无需设置环境变量。
+凭据: config.yml 只写 ${...} 占位符; 数据库口令与 SMTP 应用密码由本机 .env
+(项目根 / exe 同级) 或同名系统环境变量注入; 切回 gmail_api 时用
+sce/output/gmail_*.json 的 OAuth2 凭据。以上文件均不入库。
 
 统一入口 (推荐):
   python main.py                     # 常驻, 同时调度 13 个同步服务 + 日报 + 周报
@@ -74,13 +76,27 @@ def load_config(config_path: str = None) -> dict:
       打包模式  : exe 同级目录的 config.yml
     显式传相对路径时按 BASE_DIR 解析; report/weekly.output_dir 与 logging.file
     等产物路径由 sce.config 统一解析到 sce.paths.artifacts_dir(), 不会散落到启动目录。
-    口令已在 config.yml 中明文配置, 不再做 ${...} 环境变量替换。
+    config.yml 只写 ${...} 占位符, 由 sce.config 先加载 .env 再完成注入。
     """
     return app_config.load_config(
         config_path=config_path,
         base_dir=BASE_DIR,
         resolve_paths=True,
     )
+
+
+def _email_ready(email_cfg: dict) -> bool:
+    """是否具备发信条件。
+
+    Gmail API 通道不需要 smtp_host（凭据在 email.gmail.*），只要求有收件人；
+    provider=smtp 回退时仍沿用原来的 smtp_host 判断，行为不变。
+    """
+    cfg = email_cfg or {}
+    if not cfg.get("to"):
+        return False
+    if str(cfg.get("provider") or "").strip().lower() == "gmail_api":
+        return True
+    return bool(cfg.get("smtp_host"))
 
 
 def execute_sheet_sql(
@@ -238,7 +254,7 @@ def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
 
         if skip_email:
             logger.info("Skip email (--no-email). Weekly Excel path: %s", excel_path)
-        elif email_config.get("smtp_host") and to_list:
+        elif _email_ready({**email_config, "to": to_list}):
             sender = MailSender(email_config)
             ok = sender.send_report(
                 attachment_path=excel_path,
@@ -335,7 +351,7 @@ def run_daily_job(config: dict, skip_email: bool = False, base_date=None):
         email_config = config.get("email", {})
         if skip_email:
             logger.info("Skip email (--no-email). Excel path: %s", excel_path)
-        elif email_config.get("smtp_host") and email_config.get("to"):
+        elif _email_ready(email_config):
             sender = MailSender(email_config)
             success = sender.send_report(
                 attachment_path=excel_path,
@@ -424,7 +440,7 @@ def main():
     parser.add_argument(
         "--test-email", "-t",
         action="store_true",
-        help="Test SMTP connection only",
+        help="Test email channel only (Gmail OAuth2 credentials / SMTP connection)",
     )
     parser.add_argument(
         "--test-db",
@@ -446,10 +462,10 @@ def main():
     setup_logging(config)
     logger = logging.getLogger(__name__)
     logger.info(f"Config loaded from {cfg_display}")
-    # 兼容: 当前配置为明文, unresolved_vars() 恒为空; 仅在有人重新引入 ${...} 时提示
+    # 占位符未解析说明 .env 缺失或变量名写错; 只告警, 具体功能会在使用时报错
     missing_vars = app_config.unresolved_vars()
     if missing_vars:
-        logger.warning("以下占位符未被替换(请改回明文或补环境变量): %s",
+        logger.warning("以下占位符未被替换(请检查 .env / 系统环境变量): %s",
                        ", ".join(sorted(missing_vars)))
 
     # 基准日（可选）
@@ -477,9 +493,9 @@ def main():
         email_config = config.get("email", {})
         sender = MailSender(email_config)
         if sender.test_connection():
-            print("SMTP connection: OK")
+            print("Email channel check: OK")
         else:
-            print("SMTP connection: FAILED")
+            print("Email channel check: FAILED (详见 report.log)")
             sys.exit(1)
         return
 

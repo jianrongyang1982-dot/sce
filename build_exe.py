@@ -19,9 +19,13 @@ DBSyncMiddleware PyInstaller 打包脚本
         ...
     _internal/        <- PyInstaller 依赖 (pyinstaller 6.x)
 
-凭据: 数据库口令与邮箱授权码已明文写在 sce/config.yml, 运行 main.exe
-  无需设置环境变量; dist/config.yml 由本脚本从 sce/config.yml 复制。
-  该文件含明文口令, 请限制访问权限, 不要提交到公开版本库。
+凭据: config.yml 只写 ${DB_PASSWORD} / ${SMTP_PASSWORD} 占位符, 是可提交模板。
+  真实值放本机 .env: 开发态项目根 .env, 打包态 dist/.env (exe 同级)。
+  打包时本脚本会临时搬走 sce/output/ 与本机凭据, 避免被 --add-data 打进 exe,
+  结束后原样还原。.env / output/ / gmail_*.json 均由 .gitignore 忽略。
+  仅当切回 email.provider=gmail_api 回退通道时, 才需在 exe 同级 output/ 人工放置:
+    dist/output/gmail_client_secret.json
+    dist/output/gmail_token.json        <- 首次需 python -m sce.mail.gmail_auth 授权生成
 
 注意: 打包前请先确认 PyInstaller 已安装:
   python -m pip install pyinstaller
@@ -34,8 +38,87 @@ import subprocess
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 SCE_DIR = os.path.join(PROJECT_ROOT, "sce")
 
+def _shelter():
+    """打包前把本机凭据/产物逐文件同盘搬出, 返回还原函数。
 
-def main():
+    PyInstaller 的 --add-data sce;sce 会把 sce/output/ 一并打进 exe,
+    其中可能含 gmail_token.json / gmail_client_secret.json; dist/ 又会被
+    本脚本整体删除, dist/.env 与 dist/output/ 也会丢。
+    全部用文件级 os.rename 同盘搬移 (不复制、不删除任何文件): 整目录 rename
+    会被编辑器占用的 xlsx 锁住, 逐文件搬移则可对占用文件优雅跳过。
+    构建结束后无论成功失败再原样搬回, shelter 为空后直接 rmdir。
+    """
+    shelter = os.path.join(PROJECT_ROOT, ".build_shelter")
+    if os.path.isdir(shelter):
+        try:
+            os.rmdir(shelter)          # 只接受空目录, 有残留则不冒险清理
+        except OSError:
+            print("警告: .build_shelter/ 存在残留, 请先手工检查后再打包")
+            raise
+    os.makedirs(shelter, exist_ok=True)
+
+    pairs = []   # (src, dst): 同盘 os.rename 搬走, 还原时再搬回
+    skipped = []
+
+    def move_file(src, tag):
+        dst = os.path.join(shelter, tag)
+        try:
+            os.rename(src, dst)
+            pairs.append((src, dst))
+            return True
+        except OSError as exc:
+            skipped.append((src, str(exc)))
+            return False
+
+    # 1) sce/output/ 下所有文件 (凭据 + 报表 + 日志), 逐文件搬移
+    out_dir = os.path.join(SCE_DIR, "output")
+    if os.path.isdir(out_dir):
+        for name in sorted(os.listdir(out_dir)):
+            src = os.path.join(out_dir, name)
+            if os.path.isfile(src):
+                move_file(src, "sce_out_" + name)
+        print("已隔离: sce/output/ 下的文件 (凭据与产物不进 exe)")
+
+    # 2) sce/ 下误放的 .env (绝不能出现在 --add-data 源目录里)
+    for name in (".env", ".env.local"):
+        src = os.path.join(SCE_DIR, name)
+        if os.path.isfile(src):
+            move_file(src, "sce_" + name.lstrip("."))
+            print("已隔离: sce/" + name)
+
+    # 3) dist/ 会被整体删除, dist/.env 与 dist/output/ 先搬走
+    dist_out = os.path.join(PROJECT_ROOT, "dist", "output")
+    if os.path.isdir(dist_out):
+        for name in sorted(os.listdir(dist_out)):
+            src = os.path.join(dist_out, name)
+            if os.path.isfile(src):
+                move_file(src, "dist_out_" + name)
+    dist_env = os.path.join(PROJECT_ROOT, "dist", ".env")
+    if os.path.isfile(dist_env):
+        move_file(dist_env, "dist_env")
+    print("已隔离: dist/.env 与 dist/output/ (dist/ 清理时不会丢)")
+
+    for src, reason in skipped:
+        print("警告: 文件被占用, 未能隔离: " + src + " -> " + reason)
+
+    def restore():
+        try:
+            for src, dst in reversed(pairs):
+                if not os.path.exists(dst) or os.path.exists(src):
+                    continue
+                os.makedirs(os.path.dirname(src), exist_ok=True)
+                os.rename(dst, src)
+            print("已还原: sce/output/ 与 dist/.env / dist/output/")
+        finally:
+            try:
+                os.rmdir(shelter)      # 正常情况此时为空目录
+            except OSError:
+                print("提示: .build_shelter/ 非空, 已保留 (已被 .gitignore 忽略)")
+
+    return restore
+
+
+def _build():
     print("=" * 60)
     print("DBSyncMiddleware PyInstaller 打包脚本")
     print("=" * 60)
@@ -116,6 +199,15 @@ if __name__ == '__main__':
         "--hidden-import", "sce.wh_operation.preflight",
         "--hidden-import", "sce.wh_operation.sample_data",
         "--hidden-import", "sce.wh_operation.cli",
+        # sce.mail: Gmail API OAuth2 发信（两套发送器共用，延迟导入需显式声明）
+        "--hidden-import", "sce.mail.gmail_client",
+        "--hidden-import", "sce.mail.gmail_auth",
+        "--hidden-import", "google.oauth2.credentials",
+        "--hidden-import", "google.auth.transport.requests",
+        "--hidden-import", "google_auth_oauthlib.flow",
+        "--hidden-import", "googleapiclient.discovery",
+        # discovery_cache/documents/gmail.v1.json 是数据文件, 需一并收集
+        "--collect-data", "googleapiclient",
         entry_script,
     ]
 
@@ -172,16 +264,27 @@ if __name__ == '__main__':
         print()
         print("运行方式:")
         print("  cd dist")
-        print("  main.exe                        # 凭据已在 config.yml, 无需环境变量")
+        print("  main.exe                        # 先在 dist/.env 填 DB_PASSWORD / SMTP_PASSWORD")
+        print("  # 发信: email.provider=smtp, 应用密码来自 dist/.env 或系统环境变量")
         print()
         print("  main.exe --list              列出所有服务")
         print("  main.exe --service DWD_Outbound  手动执行单个服务")
+        print("  main.exe --wms-check         邮件通道体检（SMTP 登录, 不发信）")
         print("=" * 60)
     else:
         print("=" * 60)
         print(f"打包失败! 退出码: {result.returncode}")
         print("=" * 60)
         sys.exit(1)
+
+
+def main():
+    """打包入口: 先隔离本机凭据, 构建结束后无论成功失败都原样还原。"""
+    restore = _shelter()
+    try:
+        _build()
+    finally:
+        restore()
 
 
 if __name__ == "__main__":

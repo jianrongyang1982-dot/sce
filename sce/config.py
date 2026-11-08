@@ -7,17 +7,24 @@ sce 统一配置加载器 -- 全项目唯一配置源 sce/config.yml
        开发模式 : sce/config.yml (与本文件同目录)
        打包模式 : exe 同级目录的 config.yml
   2) 统一用 PyYAML 解析 (合并后的配置含 sheets 列表, 旧的简易解析器不支持)
-  3) 凭据直接以明文写在 config.yml 的 database.password / email.smtp_password,
-     不再需要环境变量注入; ${ENV_VAR} 替换逻辑仅作向后兼容保留, 对明文无副作用
+  3) 配置与凭据分离: config.yml 只写 ${DB_PASSWORD} / ${SMTP_PASSWORD} 占位符,
+     真实值由本机 .env 注入 (不入库), 也可直接用系统环境变量覆盖。
+     .env 由本模块在 load_config() 时自动加载, 全程只读一次且不覆盖已有环境变量。
   4) 产物相对路径 (report/weekly.output_dir / logging.file / wms_daily.output_dir)
      统一以 sce.paths.artifacts_dir() 为基准: 开发 sce/output/, 打包 exe 同级 output/
 
-注意: config.yml 含明文口令, 应限制文件访问权限, 不要提交到公开版本库。
+安全约定:
+  - config.yml 是可提交模板, 不含任何口令 / 密钥 / token;
+  - .env / .env.* / credentials.json / gmail_*.json 一律由 .gitignore 忽略,
+    绝不提交、绝不打进 exe;
+  - .env 查找顺序: app_dir/.env -> app_dir 父目录/.env -> 当前工作目录/.env,
+    即开发态读项目根 .env, 打包态读 exe 同级 .env。
 """
 import os
 import re
 import sys
-from typing import Optional, Set
+from pathlib import Path
+from typing import List, Optional, Set
 
 import yaml
 
@@ -27,9 +34,72 @@ except ImportError:  # 兼容以顶层模块方式 import config 的老用法 (�
     import paths as _paths
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_KEY_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-# 最近一次 load_config 中未解析到的 ${ENV_VAR} 名 (兼容保留; 当前明文配置恒为空)
+# 最近一次 load_config 中未能解析到的 ${ENV_VAR} 名
 UNRESOLVED: Set[str] = set()
+
+_DOTENV_LOADED = False
+_DOTENV_FILES: List[str] = []
+
+
+def dotenv_candidates() -> List[Path]:
+    """本机 .env 的查找顺序 (开发: sce/ -> 项目根 -> cwd; 打包: exe 同级 -> ...)。"""
+    base = _paths.app_dir(__file__)
+    out: List[Path] = []
+    for p in (base / ".env", base.parent / ".env", Path.cwd() / ".env"):
+        try:
+            rp = p.resolve()
+        except OSError:
+            continue
+        if rp not in out:
+            out.append(rp)
+    return out
+
+
+def dotenv_files() -> List[str]:
+    """本次实际读到过的 .env 路径 (仅诊断用, 不含任何值)。"""
+    return list(_DOTENV_FILES)
+
+
+def _load_dotenv() -> None:
+    """把本机 .env 注入 os.environ; 只读一次, 不覆盖已存在的非空环境变量。
+
+    标准库实现, 不引入 python-dotenv 依赖。支持 KEY=VALUE / export KEY=VALUE /
+    单双引号 / # 注释; 值内不做 ${...} 展开。读取失败时静默跳过, 由后续
+    unresolved_vars() 与常驻调度启动自检给出明确报错。
+    """
+    global _DOTENV_LOADED, _DOTENV_FILES
+    if _DOTENV_LOADED:
+        return
+    _DOTENV_LOADED = True
+    for path in dotenv_candidates():
+        if not path.is_file():
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8-sig").splitlines()
+        except (OSError, UnicodeError):
+            continue
+        _DOTENV_FILES.append(str(path))
+        for raw in lines:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].lstrip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            if not _KEY_PATTERN.fullmatch(key):
+                continue
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            else:
+                val = re.split(r"\s+#", val, maxsplit=1)[0].rstrip()
+            if not os.environ.get(key):
+                os.environ[key] = val
 
 
 def default_config_path() -> str:
@@ -38,15 +108,16 @@ def default_config_path() -> str:
 
 
 def unresolved_vars() -> Set[str]:
-    """最近一次加载中未能解析的占位符变量名集合 (明文配置下恒为空)。"""
+    """返回最近一次 load_config 中未能解析到的 ${ENV_VAR} 名集合。"""
     return set(UNRESOLVED)
 
 
 def _resolve_env(obj):
     """递归替换 ${ENV_VAR}; 未设置时保留占位符原文并登记到 UNRESOLVED。
 
-    兼容保留: 当前 config.yml 的口令已改为明文, 不含 ${...}, 本函数对配置无影响。
-    若以后有人重新引入占位符, 原有行为仍可用。
+    config.yml 的 database.password / email.smtp_password 就是
+    ${DB_PASSWORD} / ${SMTP_PASSWORD}, 由 load_config() 先加载 .env
+    再调用本函数完成注入; 环境变量缺失时原样保留, 便于启动自检报错。
     """
     if isinstance(obj, str):
         def _sub(m):
@@ -86,10 +157,11 @@ def load_config(config_path: Optional[str] = None,
                         (仅报表侧需要)。
 
     Returns:
-        配置 dict (口令为 config.yml 中的明文; 若含 ${...} 则兼容替换为环境变量)。
+        配置 dict (口令为 .env / 环境变量注入后的真实值; 未解析的占位符原样保留)。
     """
     global UNRESOLVED
     UNRESOLVED = set()
+    _load_dotenv()
 
     if config_path:
         if os.path.isabs(config_path):
@@ -114,7 +186,7 @@ def load_config(config_path: Optional[str] = None,
     with open(path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
 
-    # 兼容层: 当前配置为明文, 不含 ${...}, 此调用等价于原样返回。
+    # 凭据注入: .env 已在上面加载, 这里把 config.yml 的 ${...} 换成真实值。
     cfg = _resolve_env(cfg) or {}
 
     if resolve_paths:

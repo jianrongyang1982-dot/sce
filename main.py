@@ -16,9 +16,11 @@
 
 调度时间统一在 sce/run.py 的 SCHEDULE_CONFIG 中配置。
 
-凭据: 数据库口令与邮箱授权码已明文写在 sce/config.yml 的
-  database.password / email.smtp_password, 启动时无需设置环境变量。
-  该文件含明文口令, 请限制访问权限, 不要提交到公开版本库。
+凭据: config.yml 只写 ${DB_PASSWORD} / ${SMTP_PASSWORD} 占位符, 是可提交模板。
+  真实值放本机 .env (开发: 项目根; 打包: exe 同级), 由 sce/config.py 自动加载;
+  也可用同名系统环境变量覆盖。.env 已被 .gitignore 忽略, 绝不提交 / 打进 exe。
+  email.provider=smtp 走 SMTP; 切回 gmail_api 时用 sce/output/gmail_*.json。
+  参考 .env.example; 历史提交里的旧口令请在数据库 / 邮箱后台轮换。
 """
 import sys
 import os

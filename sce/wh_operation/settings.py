@@ -17,6 +17,7 @@ from pathlib import Path
 
 from sce import config as app_config
 from sce import paths as app_paths
+from sce.mail.gmail_client import GmailConfig, load_gmail_config
 
 # 包内资源基准（SQL 等）：本包 sce/wh_operation/（打包后为 exe 同级目录）。
 # 注意: 产物目录不再以 BASE_DIR 为基准，统一走 sce.paths.artifacts_dir()，
@@ -91,6 +92,9 @@ class MailConfig:
     cc: list[str] = field(default_factory=list)
     subject: str = "仓库运营日报 {date}"
     use_tls: bool = False       # 仅 use_ssl=False 时生效（STARTTLS）
+    # email.provider = gmail_api 时非空：走统一 Gmail API OAuth2 通道，
+    # host/port/password 等 SMTP 字段不再参与发信（仅保留作回退配置）。
+    gmail: GmailConfig | None = None
 
 
 @dataclass
@@ -126,7 +130,8 @@ def _mail_from(email_cfg: dict, subject: str | None,
     """由顶层 email 段构造 MailConfig（账号/口令/收件人唯一来源）。
 
     wms_daily.mail.* / wms_daily.efficiency.mail.* 只允许覆盖 subject / to / cc，
-    SMTP 账号与授权码一律继承顶层 email，避免在配置文件里出现第二份口令。
+    发信通道（Gmail OAuth2 凭据或 SMTP 账号）一律继承顶层 email，
+    避免在配置文件里出现第二份口令。
     """
     return MailConfig(
         host=email_cfg.get("smtp_host", ""),
@@ -139,6 +144,7 @@ def _mail_from(email_cfg: dict, subject: str | None,
         cc=list(cc or email_cfg.get("cc") or []),
         subject=subject or email_cfg.get("subject_template") or "仓库运营日报 {date}",
         use_tls=bool(email_cfg.get("use_tls", False)),
+        gmail=load_gmail_config(email_cfg),
     )
 
 

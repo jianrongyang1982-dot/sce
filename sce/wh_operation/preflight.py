@@ -124,16 +124,21 @@ def _fmt_exc(exc: Exception) -> str:
 
 def check_config(s: Settings, rep: Report) -> None:
     problems = []
-    if not s.db.password:
-        problems.append("database.password 为空或未生效")
-    if not s.mail.password:
-        problems.append("email.smtp_password 为空或未生效")
+    if not s.db.password or str(s.db.password).startswith("${"):
+        problems.append("database.password 为空或 ${DB_PASSWORD} 未注入（检查 .env / 系统环境变量）")
+    # Gmail API 通道不使用 smtp_password（凭据在 email.gmail.*），
+    # 此时 password 为空是正常的，不应误报「配置未生效」。
+    if (not s.mail.password or str(s.mail.password).startswith("${")) and s.mail.gmail is None:
+        problems.append("email.smtp_password 为空或 ${SMTP_PASSWORD} 未注入（检查 .env / 系统环境变量）")
     if not s.mail.to:
         problems.append("email.to 收件人为空")
+    channel = ("Gmail API OAuth2" if s.mail.gmail is not None
+               else f"SMTP {s.mail.host}:{s.mail.port}")
     rep.add(
         "配置加载",
         not problems,
-        "；".join(problems) or f"库 {s.db.database}@{s.db.host}:{s.db.port}，收件人 {len(s.mail.to)} 个",
+        "；".join(problems)
+        or f"库 {s.db.database}@{s.db.host}:{s.db.port}，发信 {channel}，收件人 {len(s.mail.to)} 个",
         "检查唯一配置 sce/config.yml 的 database / email 段是否填写完整。",
     )
 
@@ -226,8 +231,33 @@ def check_db(s: Settings, rep: Report) -> None:
 
 
 def _mail_key(m: MailConfig) -> tuple:
-    """判断两份邮件配置是否指向同一个发信账号（同账号只验一次，不重复登录）。"""
-    return (m.host, m.port, m.use_ssl, m.use_tls, m.username, m.password)
+    """判断两份邮件配置是否指向同一个发信通道（同通道只验一次，不重复登录）。"""
+    return (m.host, m.port, m.use_ssl, m.use_tls, m.username, m.password,
+            m.gmail.fingerprint() if m.gmail is not None else None)
+
+
+def _check_gmail(m: MailConfig, rep: Report, label: str) -> None:
+    """Gmail API 只读体检：校验凭据 / 刷新 token / tokeninfo 验真，不发邮件。"""
+    from sce.mail.gmail_client import check_credentials
+
+    if not m.to:
+        rep.add(label, False, "收件人为空", "填写 sce/config.yml 的 email.to。")
+        return
+    try:
+        info = check_credentials(m.gmail)
+        rep.add(
+            label, True,
+            f"Gmail API OAuth2 user={info['email']} scopes={info['scope']} "
+            f"token={info['token_file']}",
+            "access_token 过期会自动用 refresh_token 刷新并回写；若同意屏幕仍是"
+            "「测试」状态，refresh_token 仅 7 天有效，需发布正式版或重新授权。",
+        )
+    except Exception as exc:  # noqa: BLE001
+        rep.add(
+            label, False, _fmt_exc(exc),
+            "检查 email.gmail.client_secret_file / token_file 是否存在、client_id 是否一致；"
+            "缺少 token 时执行 python -m sce.mail.gmail_auth 做一次性浏览器授权。",
+        )
 
 
 def check_smtp(s: Settings, rep: Report) -> None:
@@ -235,6 +265,7 @@ def check_smtp(s: Settings, rep: Report) -> None:
 
     两份报表可以各自配一套邮件账号，所以 mail 与 efficiency.mail 都要验。
     只验第一套正是「日报发得出去、效率报表报 connect() first」那次事故的漏点。
+    provider=smtp 时对 SMTP 服务器真实 login + NOOP；gmail_api 时改走 OAuth2 凭据体检，都不发信。
     """
     targets = [("邮件服务登录", s.mail)]
     eff = s.efficiency.mail
@@ -242,6 +273,9 @@ def check_smtp(s: Settings, rep: Report) -> None:
         targets.append(("效率报表邮件登录", eff))
 
     for label, m in targets:
+        if m.gmail is not None:
+            _check_gmail(m, rep, label)
+            continue
         missing = [k for k in ("host", "username", "password") if not getattr(m, k)]
         if missing:
             rep.add(label, False, "配置缺少 " + "/".join(missing),
@@ -252,8 +286,8 @@ def check_smtp(s: Settings, rep: Report) -> None:
 
         if _looks_placeholder(m.password):
             rep.add(label, False, f"email.smtp_password 仍是占位符「{m.password}」",
-                    "在 sce/config.yml 的 email.smtp_password 填入 163 的 16 位客户端授权码"
-                    "（网页端：设置 → POP3/SMTP/IMAP → 客户端授权密码）。")
+                    "把 ${SMTP_PASSWORD} 的真实值写进本机 .env（项目根 / exe 同级）或设置同名系统环境变量；"
+                    "Gmail 应用密码为 16 位且不含空格，不是账号登录密码。")
             continue
         if not m.to:
             rep.add(label, False, "收件人为空", "填写 sce/config.yml 的 email.to。")
@@ -278,8 +312,8 @@ def check_smtp(s: Settings, rep: Report) -> None:
 
             rep.add(label, False,
                     f"认证失败 {exc.smtp_code} {server_text(exc)}（{password_hint(m)}）",
-                    "① 用 16 位客户端授权码，不是登录密码；"
-                    "② 网页端「设置 → POP3/SMTP/IMAP」需开启服务；"
+                    "① 用应用专用密码/客户端授权码，不是登录密码（Gmail 应用密码 16 位、不含空格）；"
+                    "② 账号需开启两步验证与 SMTP 服务，应用密码未被撤销；"
                     "③ 连续失败多次会被临时锁定，等 15–30 分钟再试。")
         except Exception as exc:  # noqa: BLE001
             rep.add(label, False, _fmt_exc(exc),

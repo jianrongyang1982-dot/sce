@@ -12,7 +12,8 @@ sce.order_inventory -- 仓库运营日报/周报子系统 (已合并进 sce 单�
 全项目只有一份配置: sce/config.yml (打包后为 exe 同级 config.yml)
   - database / timezone        同步引擎与报表共用同一段连接配置
   - email / report / sheets / weekly / schedule / logging   报表侧使用
-  - 凭据(数据库口令 / 邮箱授权码)明文写在 config.yml, 不走环境变量替换
+  - 凭据: config.yml 只写 ${...} 占位符, 真实值由 .env / 系统环境变量注入;
+    .env 与 gmail_*.json 均被 .gitignore 忽略, 不入库、不打进 exe
   统一加载入口: sce.config.load_config (同步与报表共用, 不再各自解析 YAML)
   产物 (report.log + sql_error.log + 全部报表 xlsx) 统一写 sce/output/ (打包后 exe 同级 output/)，
   由 sce.paths.artifacts_dir() 定位; 仅 sql/*.sql 仍以本包目录为基准。

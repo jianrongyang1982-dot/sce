@@ -41,8 +41,8 @@ if APP_DIR not in sys.path:
 #   同步引擎只消费 database / timezone 两段;
 #   email / report / sheets / weekly / schedule 由 sce.order_inventory 消费;
 #   logging 由 sce.logging_setup 统一消费 (同步引擎与报表写同一个文件)。
-#   数据库口令已明文写在 database.password, 不再依赖环境变量替换;
-#   ${ENV_VAR} 替换仅在配置里重新出现占位符时才生效 (兼容保留)。
+#   database.password 写 ${DB_PASSWORD} 占位符, 由 sce.config 从 .env /
+#   系统环境变量注入真实值; 本模块拿到的已是注入后的结果。
 # ----------------------------------------------------------------------------
 try:
     from sce import config as app_config  # noqa: E402
@@ -151,7 +151,7 @@ def get_connection():
     连接 OceanBase (MySQL 协议兼容), 供同步引擎使用。
     - 时区: init_command 设 session_time_zone (+04:00)
     - 超时: SET SESSION MAX_EXECUTION_TIME (来自唯一配置 config.yml 的 query_timeout)
-    - 密码: 直接取 config.yml 中 database.password 的明文
+    - 密码: 取 sce.config 注入后的 database.password (来自 .env / 环境变量)
     - 复用 make_connection 工厂, 报表侧 DBClient 也走同一工厂。
     """
     db = DATABASE

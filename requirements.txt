@@ -11,5 +11,14 @@ PyYAML>=6.0
 openpyxl>=3.1.0
 tzdata>=2024.1          # Windows 无系统时区库, 提供 Asia/Muscat (zoneinfo)
 
+# --- sce.mail: Gmail API OAuth2 发信 (仅 email.provider = gmail_api 回退时) ---
+# 当前 email.provider = smtp，走标准库 smtplib，不加载以下依赖；
+# 保留声明以便随时切回 OAuth2；缺失时只有真正走 OAuth2 发信/体检才报错。
+google-api-python-client>=2.100.0
+google-auth>=2.20.0
+google-auth-oauthlib>=1.0.0
+google-auth-httplib2>=0.1.0
+
+# 注: 凭据注入 .env 由 sce/config.py 用标准库实现, 不需要 python-dotenv。
 # 注: 原 APScheduler 依赖已随未使用的 scheduler.py 一并删除,
 #     常驻调度统一由 schedule 库 (sce/run.py) 负责。

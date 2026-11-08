@@ -9,13 +9,14 @@ from email.utils import formataddr, formatdate
 from pathlib import Path
 from typing import Sequence
 
+from sce.mail.gmail_client import send_raw_message
 from sce.wh_operation.settings import MailConfig
 
 log = logging.getLogger(__name__)
 
 _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-# 建连阶段重试次数与退避基数（秒）。163 对同账号短时间连续建连会限流，
+# 建连阶段重试次数与退避基数（秒）。部分邮箱服务商对同账号短时间连续建连会限流，
 # 两次重试（5s、10s）足以覆盖绝大多数瞬时故障。
 _CONNECT_ATTEMPTS = 3
 _CONNECT_WAIT = 5
@@ -53,7 +54,7 @@ def _looks_placeholder(p: str) -> bool:
 
 
 def server_text(exc: smtplib.SMTPResponseException) -> str:
-    """取服务器返回的原文。163 的中文提示可能是 GBK，逐编码尝试。"""
+    """取服务器返回的原文。服务商的中文提示可能是 GBK，逐编码尝试。"""
     raw = exc.smtp_error
     if isinstance(raw, bytes):
         for enc in ("utf-8", "gbk", "latin-1"):
@@ -73,6 +74,8 @@ def password_hint(cfg: MailConfig) -> str:
         bits.append("首尾含空白字符（复制时容易带上）")
     if _looks_placeholder(p):
         bits.append("仍是模板占位符，没有替换成真实授权码")
+    elif "gmail.com" in cfg.host and len(p) != 16:
+        bits.append("Gmail 应用专用密码应为 16 位小写字母（去掉空格），长度不符")
     elif "163.com" in cfg.host and len(p) != 16:
         bits.append("163 客户端授权码是 16 位字母，长度不符")
     return "，".join(bits)
@@ -85,7 +88,7 @@ def _validate(cfg: MailConfig) -> None:
     真正的异常要到 login() 才抛 `please run connect() first`，完全看不出根因。
     """
     # 首尾空白常见于复制口令时带上了 \r 或空格，
-    # 复制授权码时也容易多带一个空格。163 授权码是纯字母，trim 一定安全。
+    # 复制应用密码/授权码时也容易多带空格；这些都是纯字母，trim 一定安全。
     for field_name in ("username", "password"):
         v = getattr(cfg, field_name)
         if v and v != v.strip():
@@ -102,9 +105,9 @@ def _validate(cfg: MailConfig) -> None:
         )
     if _looks_placeholder(cfg.password):
         raise ValueError(
-            f"email.smtp_password 仍是占位符「{cfg.password}」，不是真实授权码。"
-            "在 sce/config.yml 的 email.smtp_password 填入 163 的 16 位客户端授权码"
-            "（网页端：设置 → POP3/SMTP/IMAP → 客户端授权密码）"
+            f"email.smtp_password 仍是占位符「{cfg.password}」，不是真实口令。"
+            "把 ${SMTP_PASSWORD} 的真实值写进本机 .env（项目根 / exe 同级），"
+            "或设置同名系统环境变量（Gmail 应用密码为 16 位且不含空格，不是账号登录密码）"
         )
     if not cfg.to:
         raise ValueError("收件人列表为空，请检查 sce/config.yml 的 email.to")
@@ -133,6 +136,20 @@ def _connect(cfg: MailConfig) -> smtplib.SMTP:
 
 def send_mail(cfg: MailConfig, subject: str, html_body: str,
               attachments: Sequence[Path] = ()) -> None:
+    # Gmail API OAuth2 通道（email.provider = gmail_api）：凭据刷新 / 投递由
+    # 统一模块负责，下面整段 SMTP 建连重试逻辑完全不参与。
+    # 不重试投递，避免半途失败时重复发信。
+    if cfg.gmail is not None:
+        if not cfg.to:
+            raise ValueError("收件人列表为空，请检查 sce/config.yml 的 email.to")
+        msg = build_message(cfg, subject, html_body, attachments)
+        recipients = list(cfg.to) + list(cfg.cc)
+        log.info("sending mail via Gmail API to %s, attachments=%s",
+                 recipients, [Path(a).name for a in attachments])
+        message_id = send_raw_message(cfg.gmail, msg.as_bytes())
+        log.info("mail sent via Gmail API: %s id=%s", subject, message_id)
+        return
+
     _validate(cfg)
     msg = build_message(cfg, subject, html_body, attachments)
 
@@ -152,9 +169,10 @@ def send_mail(cfg: MailConfig, subject: str, html_body: str,
             raise RuntimeError(
                 f"邮件登录被拒（{exc.smtp_code} {server_text(exc)}）。"
                 f"当前配置：{password_hint(cfg)}。"
-                "排查顺序：① email.smtp_password 是否为 16 位客户端授权码（不是登录密码）；"
-                "② 网页端「设置 → POP3/SMTP/IMAP」是否已开启服务，授权码是否被重置；"
-                "③ 若连续失败多次，163 会临时锁定，等 15–30 分钟再试"
+                "排查顺序：① .env / 环境变量里的 SMTP_PASSWORD 是否为应用专用密码/授权码"
+                "（不是登录密码，Gmail 应用密码为 16 位且不含空格）；"
+                "② 邮箱是否已开启 SMTP 服务、两步验证与应用密码是否已被撤销；"
+                "③ 若连续失败多次，邮箱服务商可能临时锁定，等 15–30 分钟再试"
             ) from exc
         except (smtplib.SMTPException, OSError) as exc:
             last = exc

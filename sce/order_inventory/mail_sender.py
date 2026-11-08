@@ -10,6 +10,12 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import List, Optional
 
+from sce.mail.gmail_client import (
+    check_credentials,
+    load_gmail_config,
+    send_raw_message,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -27,6 +33,9 @@ class MailSender:
         self.to_list: List[str] = config.get("to", [])
         self.cc_list: List[str] = config.get("cc", [])
         self.subject_template = config.get("subject_template", "[仓库日报] 运营统计日报 - {date}")
+        # email.provider = gmail_api 时走统一 Gmail API OAuth2 通道；
+        # 为 None 时保留原 smtplib 逻辑（回退用）。
+        self.gmail = load_gmail_config(config)
 
     def send_report(
         self,
@@ -94,7 +103,22 @@ class MailSender:
         )
         msg.attach(attachment)
 
-        # SMTP 发送
+        # Gmail API OAuth2 通道：provider=gmail_api 时优先，下面的 SMTP 段不执行。
+        # 刻意不重试投递：半途失败时无法确认服务端是否已收下，重试可能发两封。
+        if self.gmail is not None:
+            try:
+                message_id = send_raw_message(self.gmail, msg.as_bytes())
+                logger.info(
+                    "Email sent via Gmail API: id=%s subject='%s', "
+                    "to=%d, cc=%d, attachment=%s",
+                    message_id, subject, len(to_list), len(cc_list), filename,
+                )
+                return True
+            except Exception as e:
+                logger.error("Gmail API send failed: %s", e)
+                return False
+
+        # SMTP 发送（provider=smtp 回退分支）
         for attempt in range(1, 4):
             try:
                 if self.use_ssl:
@@ -148,7 +172,16 @@ class MailSender:
         return "\n".join(lines)
 
     def test_connection(self) -> bool:
-        """测试 SMTP 连接"""
+        """只读体检：Gmail 校验 OAuth 凭据（不发信）；SMTP 校验建连（不登录）。"""
+        if self.gmail is not None:
+            try:
+                info = check_credentials(self.gmail)
+                logger.info("Gmail credentials OK: user=%s scopes=%s",
+                            info["email"], info["scope"])
+                return True
+            except Exception as e:
+                logger.error("Gmail credential check failed: %s", e)
+                return False
         try:
             if self.use_ssl:
                 server = smtplib.SMTP_SSL(self.smtp_host, self.smtp_port, timeout=60)

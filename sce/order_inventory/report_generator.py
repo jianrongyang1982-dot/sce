@@ -30,6 +30,9 @@ COLOR_LAST_WEEK = "D9D9D9"       # 上周灰
 COLOR_THIS_MONTH = "FCE4D6"      # 本月橙
 COLOR_LAST_MONTH = "E2EFDA"      # 上月浅绿
 COLOR_HIGHLIGHT_BG = "FFFFCC"    # 实际拣货箱数高亮（黄底）
+# 集装箱跟踪页：未完成 INSPECTING 且验收日期距基准日 > 5 天的「滞留」行
+COLOR_OVERDUE_BG = "FFC7CE"      # 浅红填充（整行）
+COLOR_OVERDUE_FG = "9C0006"      # 深红文本
 
 # ---- 说明页 / 总览页配色（对齐 Warehouse_Operations_Dashboard_v89 设计稿）----
 COLOR_DARK_BLUE = "1F4E79"       # 深蓝：标题条、分区条
@@ -70,6 +73,10 @@ FILL_ALT = PatternFill(start_color=COLOR_ALT_ROW, end_color=COLOR_ALT_ROW, fill_
 FILL_OV_TOTAL = PatternFill(start_color=COLOR_OV_TOTAL_BG, end_color=COLOR_OV_TOTAL_BG, fill_type="solid")
 FILL_INPUT = PatternFill(start_color=COLOR_INPUT_BG, end_color=COLOR_INPUT_BG, fill_type="solid")
 FILL_WHITE = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+# 集装箱跟踪页超期未完成行：整行浅红填充 + 深红字（保留边框与数字格式）
+FILL_OVERDUE = PatternFill(start_color=COLOR_OVERDUE_BG, end_color=COLOR_OVERDUE_BG,
+                           fill_type="solid")
+FONT_OVERDUE = Font(name="微软雅黑", size=10, color=COLOR_OVERDUE_FG)
 
 BORDER_BF = Border(
     left=Side(style="thin", color="BFBFBF"),
@@ -213,7 +220,9 @@ class ReportGenerator:
              "验收数量 = 验收明细 checkqty 合计，差异数量 = 二者之差。"
              "第一部分「未完成 INSPECTING」(flag=0) 全部品牌连续显示、不插空白行；"
              "第二部分「已完成 COMPLETED」(flag=100) 按品牌分块，块内自带表头、品牌编码/名称列纵向合并，块间留 1 个空白行。"
-             "验收日期显示 yyyy-mm-dd，开始/结束验收时间与关单时间显示 yyyy-mm-dd hh:mm:ss。"],
+             "验收日期显示 yyyy-mm-dd，开始/结束验收时间与关单时间显示 yyyy-mm-dd hh:mm:ss。"
+             "第一部分中「未完成且验收日期距报表基准日超过 5 天」的行整行浅红填充 + 深红字（滞留预警），"
+             "已完成段不受影响。"],
             ["4", "② 收货 Receiving",
              "五时段：订单数 Orders、SKU数 SKU Count、订单数量 Order Qty、验收数量 Received Qty、差异数量 Diff Qty（= 订单数量 − 验收数量）。"
              "数据源为验收单 imchecksum / imchecksumitem，按验收明细 operatedate 归集（含时分秒，按时段半开区间取值），排除 flag=99 作废单；"
@@ -277,7 +286,7 @@ class ReportGenerator:
              "Picking 完成率可 >100%（超拣）。考勤三列与 Delivery Complaint 无 WMS 数据源，留空/记 0。"],
             ["20", "配色",
              "蓝=到货 绿=零售 橙=批发 紫=领用 红/深橙/紫红=三类退货，看颜色即知业务渠道；"
-             "集装箱跟踪页状态列浅黄=未完成、浅绿=已完成。"],
+             "集装箱跟踪页状态列浅黄=未完成、浅绿=已完成；整行浅红=未完成且验收日期超过 5 天（滞留预警）。"],
             ["21", "更新",
              "报表由程序按基准日自动重算，保留黄色合计行与公式，直接覆盖品牌行数据即可；建议更新前备份。"],
         ]
@@ -1833,6 +1842,9 @@ class ReportGenerator:
                 块内自带表头，A/B 列（品牌编码 / 名称）同块纵向合并并沿用表头浅蓝，
                 块间留 1 个完全空白行；品牌按编码升序，未分类（-1）置末。
             「Po单号」按确认原样取 t1.note（备注描述文本，不是纯 PO 号）。
+            超期预警：未完成段中 (报表基准日 - Receive_Date).days > 5 的行，
+                A~M 整行填浅红 FFC7CE + 深红字 9C0006（含状态列），保留边框与数字格式；
+                已完成段与此无关，保持原样。
         """
         sheet_name = "1 集装箱跟踪 Container Tracking"
         ws = self.wb.create_sheet(sheet_name)
@@ -1892,6 +1904,27 @@ class ReportGenerator:
             except (TypeError, ValueError):
                 return None
 
+        def _receive_date(r):
+            """Receive_Date 归一为 date：pymysql 返回 date/datetime，也可能是字符串。"""
+            v = r.get("Receive_Date")
+            if isinstance(v, datetime):
+                return v.date()
+            if isinstance(v, date):
+                return v
+            if isinstance(v, str):
+                try:
+                    return date.fromisoformat(v.strip()[:10])
+                except ValueError:
+                    return None
+            return None
+
+        def _overdue(r):
+            """未完成且验收日期距报表基准日超过 5 天（严格 > 5，第 6 天起）。"""
+            if str(r.get("Flag") or "").upper() != "INSPECTING":
+                return False
+            d = _receive_date(r)
+            return d is not None and (rd - d).days > 5
+
         def _brand_code(r):
             c = r.get("Brand_ID")
             return -1 if c is None else c
@@ -1922,7 +1955,7 @@ class ReportGenerator:
                 cell.border = THIN_BORDER
             ws.row_dimensions[row].height = 32
 
-        def _write_data(row, r, code, name, merged=False):
+        def _write_data(row, r, code, name, merged=False, overdue=False):
             values = [
                 "未分类" if code == -1 else code,
                 (name or "").strip() or ("未分类 Unclassified" if code == -1 else ""),
@@ -1940,10 +1973,13 @@ class ReportGenerator:
             ]
             for c, v in enumerate(values, 1):
                 cell = ws.cell(row=row, column=c, value=v)
-                cell.font = FONT_HEADER if (merged and c <= 2) else FONT_DATA
+                cell.font = (FONT_OVERDUE if overdue
+                             else (FONT_HEADER if (merged and c <= 2) else FONT_DATA))
                 cell.alignment = ALIGN_LEFT if c == 5 else ALIGN_CENTER
                 cell.border = THIN_BORDER
-                if merged and c <= 2:
+                if overdue:
+                    cell.fill = FILL_OVERDUE
+                elif merged and c <= 2:
                     cell.fill = fill_header
                 if c == 7:
                     cell.number_format = DATE_FMT
@@ -1951,9 +1987,11 @@ class ReportGenerator:
                     cell.number_format = DATETIME_FMT
                 elif c in (11, 12, 13):
                     cell.number_format = "#,##0"
-            # 状态列：未完成浅黄 / 已完成浅绿，便于一眼区分
+            # 状态列：未完成浅黄 / 已完成浅绿；超期未完成行整行浅红（含状态列）
             sc = ws.cell(row=row, column=3)
-            sc.fill = fill_inspecting if r.get("Flag") == "INSPECTING" else fill_completed
+            sc.fill = (FILL_OVERDUE if overdue
+                       else (fill_inspecting if r.get("Flag") == "INSPECTING"
+                             else fill_completed))
             ws.row_dimensions[row].height = 20
 
         def _empty(row, text):
@@ -1969,7 +2007,8 @@ class ReportGenerator:
 
         # ---------- 第一部分：未完成，所有品牌在一起 ----------
         row = 3
-        _band(row, f"一、未完成 INSPECTING（flag = 0）   ·   共 {len(inspecting)} 单")
+        _band(row, f"一、未完成 INSPECTING（flag = 0）   ·   共 {len(inspecting)} 单"
+                   f"   ·   浅红行 = 验收日期距 {rd:%Y-%m-%d} 超过 5 天（滞留预警）")
         row += 1
         _write_header(row)
         row += 1
@@ -1978,7 +2017,8 @@ class ReportGenerator:
             row += 1
         else:
             for r in sorted(inspecting, key=_row_sort):
-                _write_data(row, r, _brand_code(r), r.get("Brand_Name"), merged=False)
+                _write_data(row, r, _brand_code(r), r.get("Brand_Name"),
+                            merged=False, overdue=_overdue(r))
                 row += 1
 
         # 两段之间留 1 个空白行做视觉分隔
