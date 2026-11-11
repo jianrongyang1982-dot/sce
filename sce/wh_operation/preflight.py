@@ -123,6 +123,8 @@ def _fmt_exc(exc: Exception) -> str:
 
 
 def check_config(s: Settings, rep: Report) -> None:
+    from sce import config as app_config
+
     problems = []
     if not s.db.password or str(s.db.password).startswith("${"):
         problems.append("database.password 为空或 ${DB_PASSWORD} 未注入（检查 .env / 系统环境变量）")
@@ -134,11 +136,22 @@ def check_config(s: Settings, rep: Report) -> None:
         problems.append("email.to 收件人为空")
     channel = ("Gmail API OAuth2" if s.mail.gmail is not None
                else f"SMTP {s.mail.host}:{s.mail.port}")
+    detail = ("；".join(problems)
+              or f"库 {s.db.database}@{s.db.host}:{s.db.port}，发信 {channel}，收件人 {len(s.mail.to)} 个")
+
+    # 「系统环境变量优先」是既定约定，但陈旧的同名变量会悄悄顶掉 .env 里的
+    # 真实凭据，症状只是「口令明明对却报 535 / 连接被关闭」。只报键名，绝不回显值。
+    # 注意: 这里不用 ⚠ 等非 GBK 字符——Windows 默认代码页下会抛 UnicodeEncodeError
+    # 使体检命令直接崩溃, 故用纯 ASCII 的 [!] 标记。
+    conflicts = app_config.dotenv_conflicts()
+    if conflicts:
+        detail += (f"；[!] 凭据来源冲突：{', '.join(sorted(conflicts))} 与本机 .env 的值不一致，"
+                   "当前生效的是系统环境变量（.env 不覆盖已存在变量）；"
+                   "如非有意覆盖，请删除/修正同名变量并重开终端")
     rep.add(
         "配置加载",
         not problems,
-        "；".join(problems)
-        or f"库 {s.db.database}@{s.db.host}:{s.db.port}，发信 {channel}，收件人 {len(s.mail.to)} 个",
+        detail,
         "检查唯一配置 sce/config.yml 的 database / email 段是否填写完整。",
     )
 
@@ -303,7 +316,10 @@ def check_smtp(s: Settings, rep: Report) -> None:
                 if not m.use_ssl and m.use_tls and smtp.has_extn("starttls"):
                     smtp.starttls()
                     smtp.ehlo()
-                smtp.login(m.username, m.password)
+                # 与生产发送器共用单机制认证，让 535 原样暴露，
+                # 而不是被 smtplib 多机制回退覆盖成 SMTPServerDisconnected。
+                from sce.wh_operation.mail.mailer import _authenticate
+                _authenticate(smtp, m)
                 smtp.noop()
             rep.add(label, True, f"{m.host}:{m.port} ssl={m.use_ssl} user={m.username}",
                     "登录成功但收不到信时，检查发件人被收件方拦截或进入垃圾箱。")
@@ -312,9 +328,11 @@ def check_smtp(s: Settings, rep: Report) -> None:
 
             rep.add(label, False,
                     f"认证失败 {exc.smtp_code} {server_text(exc)}（{password_hint(m)}）",
-                    "① 用应用专用密码/客户端授权码，不是登录密码（Gmail 应用密码 16 位、不含空格）；"
-                    "② 账号需开启两步验证与 SMTP 服务，应用密码未被撤销；"
-                    "③ 连续失败多次会被临时锁定，等 15–30 分钟再试。")
+                    "① 先检查是否有同名系统环境变量覆盖了本机 .env（--wms-check 第 1 项会给出"
+                    "「凭据来源冲突」告警；.env 不覆盖已存在的环境变量），删除/修正后重开终端；"
+                    "② 用应用专用密码/客户端授权码，不是登录密码（Gmail 应用密码 16 位、不含空格）；"
+                    "③ 账号需开启两步验证与 SMTP 服务，应用密码未被撤销；"
+                    "④ 连续失败多次会被临时锁定，等 15–30 分钟再试。")
         except Exception as exc:  # noqa: BLE001
             rep.add(label, False, _fmt_exc(exc),
                     "检查 host/port 与 SSL 组合是否正确（465 用 SSL，587 用 STARTTLS）。")

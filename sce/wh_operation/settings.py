@@ -105,7 +105,7 @@ class EfficiencyConfig:
     date_range: str = "MTD"
     last_n_days: int = 28
     low_rate_threshold: float | None = None
-    file_prefix: str = "Work Efficiency Report"
+    file_prefix: str = "WH_Efficiency_Report"
     mail: MailConfig | None = None
 
 
@@ -213,7 +213,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
             date_range=eff.get("date_range", "MTD"),
             last_n_days=int(eff.get("last_n_days", 28)),
             low_rate_threshold=eff.get("low_rate_threshold"),
-            file_prefix=eff.get("file_prefix") or "Work Efficiency Report",
+            file_prefix=eff.get("file_prefix") or "WH_Efficiency_Report",
             mail=eff_mail,
         ),
     )

@@ -10,13 +10,16 @@
 
 -- @query:inventory
 -- 库存快照查询（实时，无需日期过滤）
+-- Sku_Count: 该品牌在该存货地内的 SKU 品项数（COUNT(DISTINCT gdid)），
+--            供库存页每个存货地下方的「SKU数」子列使用。
 SELECT
     T4.brandid AS Brand_ID,
     MAX(T4.brandname) AS Brand_Name,
     T1.deptid AS Department_ID,
     MAX(T1.deptname) AS Department_Name,
+    COUNT(DISTINCT T1.gdid) AS Sku_Count,
     SUM(T1.qty) AS Inventory_Qty,
-    0 as Inventory_Amount
+    SUM(T1.QTY*T5.advicecost) as Inventory_Amount
 FROM iscewmsdb.invcellqty T1
 INNER JOIN iscewmsdb.cmcell T2
     ON T1.SHOPID = T2.SHOPID
@@ -27,8 +30,10 @@ LEFT JOIN iscemdmdb.bmgoodsowner T3
     AND T1.gdid = T3.GDID
 INNER JOIN iscemdmdb.bmbrand T4
     ON T3.brandid = T4.brandid
+INNER JOIN iscewmsdb.v_goods T5 ON T1.GDID=T5.GDID AND T5.dbsplitcode='1'
 GROUP BY T4.brandid, T1.deptid
 ORDER BY T4.brandid, T1.deptid;
+
 
 -- @query:inventory_sku_count
 -- 库存页 C 列 Sku_Count 的独立取数（与上方库存快照查询互不影响）。

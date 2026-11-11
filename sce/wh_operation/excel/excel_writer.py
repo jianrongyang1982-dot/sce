@@ -10,11 +10,20 @@ from openpyxl import Workbook
 log = logging.getLogger(__name__)
 
 #: 本系统产物的文件名前缀白名单——清理时只删自己生成的文件，绝不碰目录里别的 xlsx。
-#: 「WMST」是效率报表的旧前缀（源文件名），保留以便历史文件仍能被回收。
-KNOWN_PREFIXES = ("仓库运营日报", "作业效率报表", "Work Efficiency Report", "WMST")
+#: 前两个是当前使用的前缀；「仓库运营日报」「作业效率报表」「Work Efficiency Report」
+#: 「WMST」为历史前缀（含效率报表源文件名），保留以便历史文件仍能被回收。
+KNOWN_PREFIXES = (
+    "Daily_WH_Ops_Report",
+    "WH_Efficiency_Report",
+    "仓库运营日报",
+    "作业效率报表",
+    "Work Efficiency Report",
+    "WMST",
+)
 
 
-def save_workbook(wb: Workbook, output_dir: Path, biz_date: date, prefix: str = "仓库运营日报") -> Path:
+def save_workbook(wb: Workbook, output_dir: Path, biz_date: date,
+                  prefix: str = "Daily_WH_Ops_Report") -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / f"{prefix}-{biz_date.strftime('%Y%m%d')}.xlsx"
     wb.active = 0

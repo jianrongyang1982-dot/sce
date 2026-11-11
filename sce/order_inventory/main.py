@@ -32,7 +32,7 @@ import os
 import sys
 import time
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # 路径基准: 与 sce/engine.py 保持同一套规则
@@ -57,6 +57,7 @@ from sce import config as app_config
 from sce import paths as app_paths
 from sce.logging_setup import setup_logging
 from sce.order_inventory.db_client import DBClient
+from sce.order_inventory.mail_body import build_daily_mail_body
 from sce.order_inventory.mail_sender import MailSender
 from sce.order_inventory.query_builder import QueryBuilder
 from sce.order_inventory.report_generator import ReportGenerator, last_week_range
@@ -169,7 +170,8 @@ _SHEET_KEY_MAP = {
     "11 配送差异 Delivery Variance": "delivery_variance",
     "12 配送满足率 Fill Rate": "fill_rate",
     "13 配送满足率分析 Fill Rate Analysis": "fill_rate_analysis",
-    "14 每周作业监控 Weekly Operations": "weekly_ops",
+    "14 品牌配送满足率分析 Brand Fill Rate Analysis": "brand_fill_rate",
+    "15 每周作业监控 Weekly Operations": "weekly_ops",
     "1 集装箱跟踪 Container Tracking": "container_tracking",
 }
 
@@ -276,7 +278,8 @@ def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
         # 6. 清理旧周报文件（只删周报，不碰日报）
         retention_days = int(weekly_config.get("retention_days", 30))
         if retention_days > 0:
-            cleanup_old_files(output_dir, retention_days, prefix="Warehouse_Operations_Weekly_")
+            cleanup_old_files(output_dir, retention_days,
+                              prefix=("Weekly_WH_Ops_Report", "Warehouse_Operations_Weekly_"))
 
         db.close()
 
@@ -348,14 +351,24 @@ def run_daily_job(config: dict, skip_email: bool = False, base_date=None):
         logger.info(f"Excel generated: {excel_path}")
 
         # 5. 发送邮件
+        #    正文为 5 节 HTML 数据表（Container / Outbound / Fulfillment /
+        #    Discrepancy / Inventory），全部取自本轮 sheet_data_map，
+        #    与附件同源同口径，不重查数据库。
         email_config = config.get("email", {})
         if skip_email:
             logger.info("Skip email (--no-email). Excel path: %s", excel_path)
         elif _email_ready(email_config):
             sender = MailSender(email_config)
+            body_html = build_daily_mail_body(
+                sheet_data_map,
+                report_date_obj,
+                os.path.basename(excel_path),
+            )
             success = sender.send_report(
                 attachment_path=excel_path,
                 report_date=report_date_str,
+                body_override=body_html,
+                body_is_html=True,
             )
             if success:
                 logger.info("Email sent successfully")
@@ -367,7 +380,8 @@ def run_daily_job(config: dict, skip_email: bool = False, base_date=None):
         # 6. 清理旧文件（只删日报，周报由周报任务自己按自己的保留期清理）
         retention_days = report_config.get("retention_days", 7)
         if retention_days > 0:
-            cleanup_old_files(output_dir, retention_days, prefix="Warehouse_Operations_Daily_")
+            cleanup_old_files(output_dir, retention_days,
+                              prefix=("Logistics_Orders_Inventory_Report", "Warehouse_Operations_Daily_"))
 
         # 7. 关闭数据库
         db.close()
@@ -381,14 +395,15 @@ def run_daily_job(config: dict, skip_email: bool = False, base_date=None):
         raise
 
 
-def cleanup_old_files(directory: str, days: int, prefix: Optional[str] = None):
+def cleanup_old_files(directory: str, days: int, prefix: Optional[Union[str, tuple]] = None):
     """
     清理超过保留天数的旧文件
 
     Args:
         directory: 目录
         days: 保留天数
-        prefix: 只清理文件名以此开头的文件（如 "Warehouse_Operations_Weekly_"）。
+        prefix: 只清理文件名以此开头的文件；可传 str，也可传 tuple（如同时匹配
+                新前缀 "Weekly_WH_Ops_Report" 与历史前缀 "Warehouse_Operations_Weekly_"）。
                 日报与周报共用一个输出目录时必须传，否则会互相删掉对方的文件。
     """
     if not os.path.exists(directory):

@@ -3,8 +3,9 @@
 -- 数据源: iscewmsdb.dwd_outbound
 -- 单据类型: Document_Type IN ('9123000','9123008')
 -- 说明: 门店 × 品牌 × 月份交叉矩阵（交叉表）
---       基础数据与 Sheet 13 相同，程序端将做交叉表透视
---       行: 门店·品牌, 列: 月份, 值: 配送满足率%
+--       基础数据与 Sheet 12 同源，程序端将做交叉表透视
+--       行: 门店·品牌, 列: 月份, 值: 配送行数满足率%
+--       行口径: 满足行 = Delivery_Qty >= Order_Qty 的明细行
 -- 排除品类（与 Sheet 13 保持一致）:
 --   Category_No NOT IN ('201','202','103','118','120','507')
 --   即 Product Accessories / NON STOCK / GWP / Material / Accessories / N2
@@ -15,20 +16,20 @@
 
 -- @query:fill_rate_analysis
 -- 配送满足率分析基础数据（程序端透视为交叉表）
--- 注: 本页只展示「配送满足率」，故只返回 deliv_fill_rate；
---     分配满足率 alloc_fill_rate 仅在 Sheet 12（配送满足率明细）展示，本页不再计算
+-- 注: 2026-11-11 起本页改为**行口径**：订单行数 / 配送满足行数 / 配送行数满足率。
+--     件数口径（ordered / allocated / delivered / alloc_fill_rate / deliv_fill_rate）
+--     只在 Sheet 12（配送满足率明细）展示，本页不再返回。
+--     满足行 = Delivery_Qty >= Order_Qty 的明细行（整行足量配送）。
 SELECT
     T1.Store_ID AS store_code,
     MAX(T1.Store_Name) AS store_name,
     T1.Brand_ID AS brand_code,
     MAX(T1.Brand_Name) AS brand_name,
     DATE_FORMAT(Sheet_Date, '%Y-%m') AS month,
-    SUM(Order_Qty) AS ordered,
-    SUM(Allocate_Qty) AS allocated,
-    SUM(T1.Delivery_Qty) AS delivered,
-    -- 满足率保留 4 位小数：Excel 按 0.00% 格式显示即为 2 位小数百分比
-    -- （若只保留 2 位，0.9992 会被 ROUND 成 1.00，显示成 100.00% 失真）
-    ROUND(SUM(Delivery_Qty) / SUM(Order_Qty), 4) AS deliv_fill_rate
+    COUNT(*) AS order_line_count,
+    SUM(CASE WHEN T1.Delivery_Qty >= T1.Order_Qty THEN 1 ELSE 0 END) AS delivered_line_count,
+    ROUND(SUM(CASE WHEN T1.Delivery_Qty >= T1.Order_Qty THEN 1 ELSE 0 END) / COUNT(*), 4)
+        AS delivery_line_fill_rate
 FROM iscewmsdb.dwd_outbound T1
 WHERE Document_Type IN ('9123000', '9123008')
   AND T1.Category_No NOT IN ('201', '202', '103', '118', '120', '507')

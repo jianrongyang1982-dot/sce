@@ -92,13 +92,13 @@ SCHEDULE_CONFIG = [
     # ===== 报表任务 (sce.order_inventory) =====
     # 时间沿用原 schedule.cron="0 20 * * *" / weekly.cron="0 9 * * 1"
     # 生成 Excel 并按唯一配置 config.yml 的 email 段发送邮件; 不需要发邮件时可加 "skip_email": True
-    {"report": "daily",  "type": "daily",  "at": "22:38"},
-    {"report": "weekly", "type": "weekly", "day": "monday", "at": "09:00"},
+    {"report": "daily",  "type": "daily",  "at": "12:12"},
+    {"report": "weekly", "type": "weekly", "day": "monday", "at": "12:12"},
 
     # ===== wms_daily (由 Desktop/dd 迁入): 6 页明细日报 + 4 页效率报表 =====
     # 两封独立邮件 / 两个独立附件，时间沿用原 dd 的 21:00
-    {"report": "wms_daily",      "type": "daily", "at": "09:00"},
-    {"report": "wms_efficiency", "type": "daily", "at": "20:00"},
+    {"report": "wms_daily",      "type": "daily", "at": "12:13"},
+    {"report": "wms_efficiency", "type": "daily", "at": "12:15"},
 ]
 
 
@@ -188,6 +188,15 @@ def setup_schedule():
 
 
 def main():
+    # 控制台编码兜底: Windows 默认 GBK 代码页, 打印 ⚠ / ≥ / · 等非 GBK 字符会抛
+    # UnicodeEncodeError 直接终止 CLI（曾使打包版 --wms-check 崩溃）。
+    # 这里把 stdout/stderr 的错误策略改为 replace, 保证体检/报表命令永远能跑完。
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
     # 全项目统一日志: 无论走 --list / --service / --report / 常驻调度,
     # 都先初始化主日志与 sql_error.log 两个 handler, 保证所有模块写同一组文件。
     from sce.logging_setup import setup_logging
@@ -289,6 +298,15 @@ def main():
     if other_missing:
         print("警告: 以下占位符未被替换, 请检查 .env / 系统环境变量, 对应功能可能不可用: "
               + ", ".join(sorted(other_missing)))
+
+    # 系统环境变量与 .env 值不一致时显性告警: .env 不覆盖已存在的同名变量,
+    # 陈旧变量会悄悄顶掉真实凭据, 症状是「口令明明对却报 535 / 连接被关闭」。
+    conflicts = app_config.dotenv_conflicts()
+    if conflicts:
+        print("警告: 以下环境变量与本机 .env 的值不一致, 当前生效的是系统环境变量: "
+              + ", ".join(sorted(conflicts)))
+        print("       .env 不会覆盖已存在的同名环境变量; 如非有意覆盖, 请删除/修正该变量并重开终端。")
+        print("       典型症状: 发信报 535 5.7.8 / Connection unexpectedly closed, 但 .env 里的口令是对的。")
 
     # 加载服务列表 (验证可用性)
     services = engine.load_services()

@@ -19,12 +19,12 @@
 
 两个报表子系统并存、互不改动工作簿：
 
-- `sce/order_inventory/` — 日报（当前 14 页）+ 独立周报（14 个 SQL）
+- `sce/order_inventory/` — 日报（当前 16 页）+ 独立周报（15 个 SQL）
 - `sce/wh_operation/` — 6 页明细日报 + 4 页效率报表（10 个 SQL，两封独立邮件 / 两个独立附件）
 
-> **命名说明**：`order_inventory` 在项目里习称「15 页日报」，因为 `config.yml::sheets` 配了 15 项；  
+> **命名说明**：`order_inventory` 在项目里习称「17 页日报」，因为 `config.yml::sheets` 配了 17 项；  
 > 但当前 `weekly.include_in_daily: false`，周报页不进日报工作簿，`generate_full_report()` 实际生成  
-> **14 页**（使用说明 + 汇总总览 + 12 个明细页）。把该项改回 `true` 才会出现第 15 页。
+> **16 页**（使用说明 + 汇总总览 + 14 个明细页）。把该项改回 `true` 会多出周报页（→ 17 页）。
 
 全项目共用 **一份配置** `sce/config.yml`、**一个日志模块** `sce/logging_setup.py`（输出 `report.log` 与 `sql_error.log` 两个文件）、**一个产物目录** `sce/output/`。
 
@@ -91,7 +91,7 @@ D:\WestlakeGroup\code\Project\
 │   ├── run.py                  # schedule 统一调度 + CLI
 │   ├── report_jobs.py          # 报表任务桥接层
 │   ├── services\               # 13 个同步服务模块（在 dbsync\ 下，另有 __init__.py）
-│   ├── order_inventory\        # 日报（当前 14 页）/ 周报（sql\ 14 个）
+│   ├── order_inventory\        # 日报（当前 16 页）/ 周报（sql\ 15 个）
 │   ├── wh_operation\           # 6+4 页明细 / 效率（sql\ 10 个）
 │   └── output\                 # ★ 唯一产物目录（日志 + 全部 xlsx）
 └── dist\                       # 打包产物（当前为旧构建，见第 11 节）
@@ -225,7 +225,7 @@ pip install -r requirements.txt
 | ----------------------- | --- | ------ |
 | `DWD_Outbound`          | 每日  | 08:32  |
 | 其余 12 个同步服务             | 间隔  | 每 5 分钟 |
-| `daily`（日报，当前 14 页）     | 每日  | 20:00  |
+| `daily`（日报，当前 16 页）     | 每日  | 20:00  |
 | `weekly`（独立周报）          | 每周一 | 09:00  |
 | `wms_daily`（6 页明细）      | 每日  | 21:00  |
 | `wms_efficiency`（4 页效率） | 每日  | 21:00  |
@@ -260,7 +260,7 @@ python main.py --wms-daily --wms-efficiency --wms-dry-run
 python -m sce.wh_operation.cli --dry-run
 ```
 
-验证后产物落在 `sce/output/`；如不需要保留，删除 `仓库运营日报-*.xlsx` 与 `Work Efficiency Report-*.xlsx` 即可（清理脚本只匹配已知前缀，不会误删 `Warehouse_Operations_*`）。
+验证后产物落在 `sce/output/`；如不需要保留，删除 `Daily_WH_Ops_Report-*.xlsx` 与 `WH_Efficiency_Report-*.xlsx` 即可（清理脚本只匹配已知前缀，不会误删 `Logistics_Orders_Inventory_Report_*`）。
 
 ```bash
 # 只读部署预检：库连通 / 登录 / 依赖表 / 时区 / 发信配置，不发信（会连库）
@@ -334,7 +334,7 @@ main.exe                 # 常驻调度
 | `python main.py --list`                                                        | 列出服务 / 报表 / 调度计划     |  否  |  否  |
 | `python main.py --service DWD_Outbound`                                        | 手动执行单个同步服务           |  是  |  否  |
 | `python main.py --all`                                                         | 执行所有 enabled 同步服务    |  是  |  否  |
-| `python main.py --report daily`                                                | 手动生成日报（14 页）         |  是  |  是  |
+| `python main.py --report daily`                                                | 手动生成日报（16 页）         |  是  |  是  |
 | `python main.py --report weekly`                                               | 手动生成独立周报             |  是  |  是  |
 | `python main.py --report wms_daily`                                            | 手动生成 6 页明细           |  是  |  是  |
 | `python main.py --report wms_efficiency`                                       | 手动生成 4 页效率报表         |  是  |  是  |
@@ -357,10 +357,10 @@ main.exe                 # 常驻调度
 | ------------------------------------ | ---------------------- | -------------------------------------------------------------------- |
 | `report.log`                         | `sce/logging_setup.py` | 主日志：INFO/WARNING 运行记录 + 效率报表成功 SQL 审计，所有模块共用同一 `RotatingFileHandler` |
 | `sql_error.log`                      | `sce/logging_setup.py` | SQL 执行失败专用日志：完整 SQL + 真实报错，独立 handler / 独立轮转，`propagate=False`       |
-| `Warehouse_Operations_Daily_*.xlsx`  | `order_inventory`      | 日报（当前 14 页，见第 1 节命名说明）                                               |
-| `Warehouse_Operations_Weekly_*.xlsx` | `order_inventory`      | 独立周报（按货主分页，1~N 页）                                                    |
-| `仓库运营日报-*.xlsx`                      | `wh_operation`         | 6 页明细日报                                                              |
-| `Work Efficiency Report-*.xlsx`      | `wh_operation`         | 4 页效率报表                                                              |
+| `Logistics_Orders_Inventory_Report_*.xlsx`  | `order_inventory`      | 日报（当前 16 页，见第 1 节命名说明）                                               |
+| `Weekly_WH_Ops_Report_*.xlsx` | `order_inventory`      | 独立周报（按货主分页，1~N 页）                                                    |
+| `Daily_WH_Ops_Report-*.xlsx`                      | `wh_operation`         | 6 页明细日报                                                              |
+| `WH_Efficiency_Report-*.xlsx`      | `wh_operation`         | 4 页效率报表                                                              |
 
 ### 8.2 日志
 
@@ -377,11 +377,56 @@ main.exe                 # 常驻调度
 
 | 子系统     | 保留天数 | 文件名前缀白名单                                          |
 | ------- | ---- | ------------------------------------------------- |
-| 日报      | 7    | `Warehouse_Operations_Daily_`                     |
-| 周报      | 30   | `Warehouse_Operations_Weekly_`                    |
-| 明细 / 效率 | 90   | `仓库运营日报`、`作业效率报表`、`Work Efficiency Report`、`WMST` |
+| 日报      | 7    | `Logistics_Orders_Inventory_Report_`（含历史 `Warehouse_Operations_Daily_`） |
+| 周报      | 30   | `Weekly_WH_Ops_Report_`（含历史 `Warehouse_Operations_Weekly_`） |
+| 明细 / 效率 | 90   | `Daily_WH_Ops_Report`、`WH_Efficiency_Report`，及历史 `仓库运营日报`、`作业效率报表`、`Work Efficiency Report`、`WMST` |
 
 清理只删除匹配白名单的 `.xlsx`。共用同一目录**不会**误删其他子系统的报表文件。
+
+### 8.4 日报邮件（`order_inventory`）
+
+日报附件 `Logistics_Orders_Inventory_Report_YYYY-MM-DD.xlsx` 随一封**英文数据交付型邮件**发出：
+
+| 项 | 值 |
+| --- | --- |
+| 主题 | `[Logistics & Inventory Report] {date}`（`email.subject_template`，`{date}` 为报表基准日） |
+| 正文形态 | `multipart/alternative`：HTML（5 节内嵌数据表）+ 由 HTML 反推的纯文本回退 |
+| 正文生成 | `sce/order_inventory/mail_body.py::build_daily_mail_body()`，**只读本轮 `sheet_data_map`**，不重查数据库 |
+
+正文五节与报表页签一一对应，数字与附件同源同口径：
+
+| 节 | 内容 | 数据来源 |
+| --- | --- | --- |
+| 1. Container Management | 1.1 按品牌：未完成/已完成单数、PO 数量、验收数量、差异数量（滚动 30 天）；1.2 未完成验收单逐单明细（含滞留天数，>5 天标红）；1.3 集装箱月度收货统计（近 12 个自然月，品牌为行、月份为列，去重标准箱号数） | 页「1 集装箱跟踪 Container Tracking」（1.1/1.2 走 `container_tracking`，1.3 走 `monthly_container`） |
+| 2.1 Retail — today | 按品牌：店数、订单数、订单行数、订单数量、实际拣货箱数 | 页「3 零售发货 Retail」今日维度（`brand_period` `period='today'`） |
+| 2.2 Wholesale — today | 同上（客户数） | 页「4 批发客户发货 Wholesale」今日维度 |
+| 2.3 Requisition — today | 同上（部门数） | 页「5 领用部门 Requisition」今日维度 |
+| 2.4 By Brand Summary | 按品牌：零售/批发/领用、出库合计、退货合计、净出库、退货率 | 页「汇总总览 Overview」第 38~48 行（⑥ 按品牌汇总，本月 MTD） |
+| 3. Delivery Fulfillment Rate | 品牌 × 月份，配送行数满足率 + 年度重算列 | 页「14 品牌配送满足率分析 Brand Fill Rate」 |
+| 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「11 配送差异 Delivery Variance」⑦ 差异行数块 |
+| 5. Inventory Management | 5.1 数量/金额/SKU 数（仅 `000000` Normal 存货地，SKU = 该存货地内 `COUNT(DISTINCT gdid)`）；5.2 四档库龄 SKU 数 + 呆滞率 | 页「9 库存 Inventory」/ 页「10 呆滞库存 Slow-moving」 |
+
+2.1~2.3 只列**当日确有出库单据**的品牌（`brand_period` 的 `today` 行天然如此），当日无单据时输出一行 `No shipment recorded today`；2.4 与 5.x 保留全品牌行（含 0 行），与附件页签逐行对齐。5.1 的 SKU 数**不是**页「9 库存」C 列的品牌级去重值（那列跨全部存货地），而是 `000000` 存货地内的 SKU 品项数，与该页 `000000` 块的「SKU数」子列一致。
+
+1.3 与页「1 集装箱跟踪」第三段同一份 SQL（`monthly_container`），两处都是**近 12 个自然月**（当月往前推 11 个月，每月 1 号至月末完整归集，窗口起点 = `{{MONTH_12_START}}`）；箱量口径为「去重标准箱号」——`Container_No` 匹配 `^[A-Z]{4}[0-9]+$` 才计入，非标准箱号（空值/纯数字/含符号）不计，该月可能为 0。
+
+改版式只需改 `mail_body.py`，改主题只改 `config.yml`；二者都不影响 Excel 生成。发信前的 `--no-email` 仍可只出附件。
+
+### 8.5 工作簿双语版式（说明页 + 副标题行）
+
+报表工作簿面向中英双语读者，正文表头一律「中文\\nEnglish」双行；2026-11-11 起补充两处结构性双语：
+
+| 位置 | 版式 |
+| --- | --- |
+| 「使用说明 Guide」 | **5 列**：序号 No. / 主题 Topic（中文）/ Topic (English) / 说明 Description（中文）/ Description (English)。行 2 为表头，行 3 起为 22 条说明（序号连续），末尾空一行后为「口径参数 Inputs」块（A:B 合并放标签、C 列黄色数值格、D:E 合并放说明）。说明顺序：数据维度 → 时间口径 → ①~⑭ 各页 → 口径天数 → 日均指标 → 退货汇总 → 发货箱数 → 配色 → 更新 |
+| 9 个有中文副标题的页 | 行 1 大标题、行 2 中文副标题、**行 3 英文副标题**（同底色、左对齐），其后表头与数据整体下移 1 行。涉及：① 集装箱跟踪、② 收货、③ 零售发货、④ 批发客户发货、⑤ 领用部门、⑥⑦⑧ 退货、⑪ 配送差异 |
+
+实现要点：
+
+- `report_generator.py::add_brand_period_sheet()` 新增 `subtitle_en` 参数；为空时**不插行**，版式与旧版逐行一致（向后兼容）。
+- 行号由 `shift = 1 if has_en else 0` 统一推导，`data_start_row = 5 + ro + shift`，`freeze_panes = f"B{data_start_row}"`；合计行 `=SUM(B{data_start_row}:B{last_data_row})` 与「汇总总览」的跨表引用均自动跟随，无需手工改。
+- ① 集装箱跟踪页：`row = 4` 起渲染明细、冻结 `C4`；⑪ 配送差异页：整页英文说明在行 3，三套自 `row_offset = 3` 起纵向排列，冻结 `B4`。
+- 改副标题文案只改各 `add_*_sheet()` 的 `subtitle` / `subtitle_en` 字符串，不涉及取数逻辑。
 
 ---
 
@@ -394,10 +439,13 @@ main.exe                 # 常驻调度
 | 日志时间戳不对 / 时区解析告警                                                        | 确认 `tzdata` 已安装；`sce.timezone.resolve_tzinfo()` 对 GMT+4 家族会回退固定偏移，未知时区返回 `None` 并退本地时间。                                                                                                                                                                                                                                                                                                                                                                      |
 | SMTP 535 认证失败（当前通道）                              | `email.smtp_password` 需为 Gmail **应用专用密码**（16 位、不含空格）而非登录密码；确认账号已开启两步验证、应用密码未被撤销，`use_ssl: true` / 端口 465 组合正确。                                                                                                                                                                                                                                                                                                                                                        |
 | `Gmail API 依赖未安装`（仅 gmail_api 回退时）                                                        | 用 `.venv/Scripts/python.exe` 运行，或执行 `pip install -r requirements.txt`；未装依赖不影响报表生成与 `--list`。                                                                                                                                                                                                                                                                                                                                                                       |
+| 打包版 `--wms-check` 第 1 项报「`[!]` 凭据来源冲突：SMTP_PASSWORD」，第 8 项 535 | **`dist/.env` 与项目根 `.env` 的口令不一致**（两份都是 16 位，肉眼难辨）。exe 只读自己同级的 `dist/.env`，改根 `.env` 不会生效。处理：把根 `.env` 的 `SMTP_PASSWORD` 同步进 `dist/.env` 后重跑体检。注意打包态已**不再**上探 `dist/` 的父目录（项目根）找 `.env`，避免开发口令顶替部署口令。 |
+| 打包版 `--wms-check` 直接崩 `UnicodeEncodeError: 'gbk' codec can't encode character '\u26a0'` | Windows 默认代码页 GBK 无法编码 `⚠`。已在 `sce/run.py::main()` 入口把 stdout/stderr 的错误策略改为 `replace`，并把 preflight 的告警符号换成 ASCII 的 `[!]`；若在旧 exe 上复现，重新打包即可。 |
 | `OAuth token 不存在 / 缺少 refresh_token`（仅 gmail_api 回退时）                                    | 执行 `python -m sce.mail.gmail_auth` 做一次性浏览器授权；脚本以 `prompt=consent` + `access_type=offline` 确保拿到 refresh_token。                                                                                                                                                                                                                                                                                                                                                              |
 | `token.json 的 client_id 与 client_secret 不匹配`（仅 gmail_api 回退时）                             | 该 token 是另一份 OAuth 客户端签发的。改用对应的 `client_secret`，或重新执行 `gmail_auth` 用当前凭据授权。                                                                                                                                                                                                                                                                                                                                                                              |
 | 发信 403 `insufficient authentication scopes`（仅 gmail_api 回退时）                                | token 不含 `gmail.send` / `mail.google.com`。重新授权，勿手工编辑 `token.json` 的 scopes。                                                                                                                                                                                                                                                                                                                                                                                           |
 | 定时任务突然发不出信（此前正常）                                                     | 当前 SMTP 通道先查应用密码是否被撤销、账号是否改过密码（改密码会使全部应用密码失效）；若已切回 OAuth2，则多为同意屏幕「测试」状态下 refresh_token 7 天过期。                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 发信报 `535 5.7.8` / `SMTPServerDisconnected: Connection unexpectedly closed`，但 `.env` 里的口令是对的 | **同名系统环境变量覆盖了 `.env`**。`sce/config.py` 的约定是「系统环境变量优先，`.env` 不覆盖已存在的非空变量」，一个陈旧的残留变量就会顶掉真实凭据；Gmail 先回 535，`smtplib.login()` 换第二个 AUTH 机制时服务端已断开，于是报错被伪装成「连接意外关闭」并被无效重试 3 次。现在 `--wms-check` 第 1 项会输出「⚠ 凭据来源冲突：<变量名>」，认证失败也会直接显示 535 且不再重试。处理：删除/修正该变量并**重开终端**（已运行的进程仍持有旧值）：`[Environment]::SetEnvironmentVariable("SMTP_PASSWORD", $null, "User")`，必要时再 `Remove-Item Env:SMTP_PASSWORD` 清掉当前会话；**不要把正确口令写回系统环境变量**，让 `.env` 生效即可。 |
 | 启动时报「database.password 为空或仍是 `${DB_PASSWORD}` 占位符」 | `.env` 缺失或变量名写错：复制 `.env.example` 为 `.env`（开发放项目根、打包放 `dist/`）并填入 `DB_PASSWORD`，或设置同名系统环境变量后重启。不要往 `config.yml` 写明文。 |
 | `fetch failed`（dry-run）                                                 | 离线模式须由桥接层传入 `sample_data.SAMPLE`；当前代码已修复，若复现检查 `report_jobs.py`。                                                                                                                                                                                                                                                                                                                                                                                             |
 | 产物散落到多个目录                                                               | 检查 `sce/config.yml` 的四个产物配置项是否被改成相对各自包目录的形式；应统一相对 `artifacts_dir()`。                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -460,8 +508,8 @@ python -m sce.wh_operation.cli --dry-run
 预期：上述命令退出码均为 0；`python main.py --list` 显示「已加载 13 个 / 共 17 条」；  
 `sce/output/` 中出现 6 页明细与 4 页效率两个 xlsx；`report.log` 正常增长；同目录固定生成第二个 `.log` 文件 `sql_error.log`（初始化即建，无 SQL 失败时为空，属预期行为）；  
 全项目 `.log` / `.xlsx` 只分布在 `sce/output/` 一个目录。  
-验证完成后可删除 `仓库运营日报-*.xlsx` 与 `Work Efficiency Report-*.xlsx` 两份样例产物  
-（不要删 `Warehouse_Operations_*`）。
+验证完成后可删除 `Daily_WH_Ops_Report-*.xlsx` 与 `WH_Efficiency_Report-*.xlsx` 两份样例产物  
+（不要删 `Logistics_Orders_Inventory_Report_*`）。
 
 > 本附录已于 2026-11-04 13:53 实跑：`compileall` / `--list` / 统一入口 dry-run /  
 > `wh_operation.cli --dry-run` 全部 rc=0，上述预期逐项成立，样例 xlsx 已清理。

@@ -3,6 +3,7 @@ Excel 报表生成模块 — 核心模块
 对标 Warehouse_Operations_Dashboard_v83.xlsx 模板结构
 """
 import logging
+import math
 import os
 import re
 from calendar import monthrange
@@ -10,6 +11,9 @@ from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional, Any
 
 import openpyxl
+from openpyxl.chart import LineChart, Reference
+from openpyxl.chart.data_source import AxDataSource, StrRef
+from openpyxl.chart.series import SeriesLabel
 from openpyxl.styles import (
     Alignment, Border, Font, PatternFill, Side,
 )
@@ -191,14 +195,14 @@ class ReportGenerator:
         添加使用说明 Sheet（版式对齐 Warehouse_Operations_Dashboard_v89）
 
         Args:
-            include_weekly: 是否包含「⑭ 每周作业监控」这一条说明。
+            include_weekly: 是否包含「⑮ 每周作业监控」这一条说明。
                 日报工作簿不含周报页时传 False，避免说明里提到不存在的页；
                 过滤后条目编号会自动重排（1..N 连续）。
         """
         ws = self.wb.create_sheet("使用说明 Guide")
 
         # ================= 行 1: 标题 =================
-        ws.merge_cells("A1:C1")
+        ws.merge_cells("A1:E1")
         cell = ws["A1"]
         cell.value = "看板使用说明  Dashboard Guide"
         cell.font = FONT_DASH_TITLE
@@ -208,12 +212,17 @@ class ReportGenerator:
 
         # ================= 行 2~20: 说明条目 =================
         guides = [
-            ["1", "数据维度",
-             "全部指标按品牌分行，每行 = 一个品牌；品牌名为空归入「未分类 Unclassified」，排在品牌列表最后。"],
-            ["2", "时间口径",
+            ("数据维度", "Data dimensions",
+             "全部指标按品牌分行，每行 = 一个品牌；品牌名为空归入「未分类 Unclassified」，排在品牌列表最后。",
+             "All metrics are split by brand, one row per brand. Rows without a brand name fall into "
+             "the Unclassified group and are listed last."),
+            ("时间口径", "Time basis",
              "列顺序统一为：今日 → 本周 → 上周 → 本月 → 上月（Today / This Week / Last Week / MTD / Last Month）。"
-             "零售 / 批发 / 领用三类发货按「配货日期 Allocate_Date」归集（与拣货箱数同口径），其余页面按单据日期 Sheet_Date。"],
-            ["3", "① 集装箱跟踪 Container Tracking",
+             "零售 / 批发 / 领用三类发货按「配货日期 Allocate_Date」归集（与拣货箱数同口径），其余页面按单据日期 Sheet_Date。",
+             "Column order is fixed: Today -> This Week -> Last Week -> MTD -> Last Month. "
+             "Retail / Wholesale / Requisition are grouped by allocation date (Allocate_Date, same basis "
+             "as picked cartons); all other sheets use the document date (Sheet_Date)."),
+            ("① 集装箱跟踪 Container Tracking", "1. Container Tracking",
              "数据源为验收单 imchecksum / imchecksumitem + DHA 单 imimport / imimportitem + 品牌维表 bmgoodsowner / bmbrand；"
              "一行 = 一张验收单 × 一个品牌。按单据首次验收日 DATE(MIN(editdate)) 归集滚动 30 天（含当天），排除 flag=99 作废单与货主 W90。"
              "Po单号取验收单备注 note（描述文本，非纯 PO 号）；PO数量 = DHA 单 imimportitem.qty 合计，"
@@ -221,106 +230,222 @@ class ReportGenerator:
              "第一部分「未完成 INSPECTING」(flag=0) 全部品牌连续显示、不插空白行；"
              "第二部分「已完成 COMPLETED」(flag=100) 按品牌分块，块内自带表头、品牌编码/名称列纵向合并，块间留 1 个空白行。"
              "验收日期显示 yyyy-mm-dd，开始/结束验收时间与关单时间显示 yyyy-mm-dd hh:mm:ss。"
-             "第一部分中「未完成且验收日期距报表基准日超过 5 天」的行整行浅红填充 + 深红字（滞留预警），"
-             "已完成段不受影响。"],
-            ["4", "② 收货 Receiving",
+             "第一部分中「未完成且验收日期距报表基准日超过 5 天」的行整行浅红填充 + 深红字（滞留预警），已完成段不受影响。"
+             "第三部分「集装箱月度收货统计」：品牌为行、月份为列（转置），值为该品牌该月的去重标准箱号数"
+             "（Container_No 匹配 ^[A-Z]{4}[0-9]+$ 才计入，空值/纯数字/含符号等非标准箱号不计，该月可能为 0）；"
+             "月份固定为近 12 个自然月（当月往前推 11 个月，每月 1 号至月末完整归集），"
+             "末尾合计行按各月求和（一只箱只属一个品牌，可直接相加）。",
+             "Source: receiving sheets imchecksum / imchecksumitem + DHA sheets imimport / imimportitem + "
+             "brand tables bmgoodsowner / bmbrand; one row = one receiving sheet x one brand. Grouped by the "
+             "first receiving date DATE(MIN(editdate)) over a rolling 30 days (incl. today); voided sheets "
+             "(flag=99) and owner W90 are excluded. Po No is the sheet remark (note), not a pure PO number; "
+             "PO Qty = sum of imimportitem.qty on the DHA sheet, Received Qty = sum of checkqty, "
+             "Diff Qty = the difference. Part 1 INSPECTING (flag=0) lists all brands continuously with no "
+             "blank rows; part 2 COMPLETED (flag=100) is grouped by brand with its own header and merged "
+             "brand columns, one blank row between blocks. Dates are shown as yyyy-mm-dd, timestamps as "
+             "yyyy-mm-dd hh:mm:ss. In part 1, rows that are still inspecting more than 5 days after the "
+             "first receipt are filled light red with dark red text (aging alert); part 2 is unaffected. "
+             "Part 3 Monthly container receipts: brands as rows, months as columns, value = distinct "
+             "standard container numbers for that brand and month (only Container_No matching "
+             "^[A-Z]{4}[0-9]+$ counts; empty / numeric / punctuated values are ignored, so a month can be 0). "
+             "Months are fixed to the last 12 calendar months (first day to month end); the last row sums "
+             "each month (a container belongs to one brand only, so the columns are additive)."),
+            ("② 收货 Receiving", "2. Receiving",
              "五时段：订单数 Orders、SKU数 SKU Count、订单数量 Order Qty、验收数量 Received Qty、差异数量 Diff Qty（= 订单数量 − 验收数量）。"
              "数据源为验收单 imchecksum / imchecksumitem，按验收明细 operatedate 归集（含时分秒，按时段半开区间取值），排除 flag=99 作废单；"
-             "SKU数 = 订单×SKU 行数。月度统计按品牌分块转置（同 ③~⑧ 页版式）：A 列品牌合并、块间留空白行、指标作行、C~N 为近 12 个月、O 列年度合计；末块「全品牌小计」取全品牌去重口径。"
-             "末列环比与 WoW / MoM 汇总行基于「订单数量」。"],
-            ["5", "③ 零售发货 / 月度统计版式",
+             "SKU数 = 订单×SKU 行数。月度统计按品牌分块转置（同 ③~⑧ 页版式）：A 列品牌合并、块间留空白行、指标作行、C~N 为近 12 个月、O 列年度合计；"
+             "末块「全品牌小计」取全品牌去重口径。末列环比与 WoW / MoM 汇总行基于「订单数量」。",
+             "Five periods: Orders, SKU Count, Order Qty, Received Qty, Diff Qty (= Order Qty - Received Qty). "
+             "Source: receiving sheets imchecksum / imchecksumitem, grouped by operatedate (with time part, "
+             "half-open period ranges); voided sheets (flag=99) excluded. SKU Count = order x SKU lines. "
+             "The monthly block is transposed by brand (same as sheets 3-8): col A merged per brand, one blank "
+             "row between blocks, metrics as rows, cols C-N the last 12 months, col O the annual total; the "
+             "last block is the all-brand subtotal using de-duplicated figures. The MoM column and the "
+             "WoW / MoM summary rows are based on Order Qty."),
+            ("③ 零售发货 / 月度统计版式", "3. Retail Shipments / monthly layout",
              "五时段：发货店数、订单数、订单行数、订单数量、实际拣货箱数（黄底加粗）；日期按配货日 Allocate_Date 归集。"
-             "月度统计按品牌分块转置：A 列品牌（同一品牌块内纵向合并）、B 列指标为行、C~N 为近 12 个月、O 列为年度合计；各品牌块之间留 1 个空白行；末块「全品牌小计」取全品牌去重口径（去重类指标不可由品牌块相加得到）。"
-             "④ 批发 / ⑤ 领用 / ⑥⑦⑧ 退货五页月度统计区统一采用同一版式。"],
-            ["6", "④ 批发客户发货",
+             "月度统计按品牌分块转置：A 列品牌（同一品牌块内纵向合并）、B 列指标为行、C~N 为近 12 个月、O 列为年度合计；各品牌块之间留 1 个空白行；"
+             "末块「全品牌小计」取全品牌去重口径（去重类指标不可由品牌块相加得到）。④ 批发 / ⑤ 领用 / ⑥⑦⑧ 退货五页月度统计区统一采用同一版式。",
+             "Five periods: Stores, Orders, Order Lines, Order Qty, Picked Cartons (highlighted). Grouped by "
+             "allocation date (Allocate_Date). The monthly block is transposed by brand: col A merged per "
+             "brand, col B metrics as rows, cols C-N the last 12 months, col O the annual total, one blank "
+             "row between brand blocks; the last block is the all-brand subtotal (de-duplicated metrics "
+             "cannot be obtained by adding brand blocks). Sheets 4 Wholesale / 5 Requisition / 6-8 Returns "
+             "use exactly the same monthly layout."),
+            ("④ 批发客户发货", "4. Wholesale Shipments",
              "五时段：批发客户数、订单数、订单行数、订单数量、实际拣货箱数（黄底加粗）；日期按配货日 Allocate_Date 归集。"
-             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。"],
-            ["7", "⑤ 领用部门发货",
+             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
+             "Five periods: Customers, Orders, Order Lines, Order Qty, Picked Cartons (highlighted); grouped "
+             "by allocation date (Allocate_Date). Monthly block as in sheet 3 (col A merged per brand, blank "
+             "row between blocks, last block = all-brand subtotal)."),
+            ("⑤ 领用部门发货", "5. Requisition",
              "五时段：领用部门数、订单数、订单行数、订单数量、实际拣货箱数（黄底加粗）；日期按配货日 Allocate_Date 归集。"
-             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。"],
-            ["8", "⑥ 退货-门店",
+             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
+             "Five periods: Departments, Orders, Order Lines, Order Qty, Picked Cartons (highlighted); "
+             "grouped by allocation date (Allocate_Date). Monthly block as in sheet 3."),
+            ("⑥ 退货-门店", "6. Returns (Stores)",
              "五时段：退货门店数、订单数、订单行数、退货数量（无「件数环比」列）。"
-             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。"],
-            ["9", "⑦ 退货-批发客户",
+             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
+             "Five periods: Stores, Orders, Order Lines, Return Qty (no PCS MoM column). Monthly block as "
+             "in sheet 3."),
+            ("⑦ 退货-批发客户", "7. Returns (Wholesale)",
              "五时段：退货批发客户数、订单数、订单行数、退货数量（无「件数环比」列）。"
-             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。"],
-            ["10", "⑧ 退货-领回部门",
+             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
+             "Five periods: Wholesale customers, Orders, Order Lines, Return Qty (no PCS MoM column). "
+             "Monthly block as in sheet 3."),
+            ("⑧ 退货-领回部门", "8. Returns (Dept)",
              "五时段：领回退回部门数、订单数、订单行数、退货数量（无「件数环比」列）。"
-             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。"],
-            ["11", "口径天数（关键）",
-             "黄色格 B23 = 本月已进行天数、B24 = 上月总天数，由程序按报表基准日自动计算；"
-             "明细表的「日均」与环比均以这两天数为基准。"],
-            ["12", "日均指标",
-             "各明细表月度区末行「本月日均」= 本月累计 ÷ 本月已进行天数，用于剔除天数差异后的真实节奏对比。"],
-            ["13", "退货汇总",
-             "总览页将三类退货按品牌加总为退货合计与退货率，一页看清逆向物流压力。"],
-            ["14", "发货箱数",
-             "五时段发货箱数均为实际拣货录入（黄底加粗），不由订单数量折算；"
-             "日均箱数 = 本月箱数 ÷ 本月已进行天数。"],
-            ["15", "⑨ 库存 Inventory",
+             "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
+             "Five periods: Departments, Orders, Order Lines, Return Qty (no PCS MoM column). Monthly "
+             "block as in sheet 3."),
+            ("⑨ 库存 Inventory", "9. Inventory",
              "按品牌(分类)分行，品牌名称后为商品品项 Sku_Count（按品牌 COUNT(DISTINCT gdid) 去重）；"
-             "7 个存货地各含数量与金额，另加合计数量、合计金额列；"
-             "存货地可扩展（在合计列前插入 2 列即可）。"],
-            ["16", "⑩ 呆滞库存 Slow-moving",
-             "商品品项 Sku_Count 为该品牌 SKU 品项总数；4 档动销 SKU 数："
-             "≤30 / 31-90 / 91-180 / >180 天，含各档占比% 与呆滞率；"
-             "呆滞率 =（91-180 + >180）÷ 合计。"],
-            ["17", "⑪ 配送差异 Delivery Variance",
-             "按 Ration_Dif 分三套完整纵向排列：短发 Short（1）/ 超发 Over（2）/ "
-             "全部差异 All Variances（1+2，SQL 单独聚合去重指标，与改造前口径一致）；"
-             "每套含「品牌 × 五时段」+「月度统计按品牌分块转置」（同 ③ 零售发货页），"
-             "月度块 A 列标签为「类型·品牌」组合、块间留空白行、末块为该类型全品牌小计；"
-             "4 指标：差异门店数、差异订单数、差异行数、差异数量；无「件数环比」列。"],
-            ["18", "⑫ ⑬ 配送满足率 / 满足率分析",
-             "满足率 = 配送总量 ÷ 订单总量；分析页为「门店 · 品牌 × 月份」交叉表，月份列与「年度合计」「月均」统一按百分比显示（% 前 2 位小数）。"
-             "年度合计 = 12 个月显示值之和，月均 = 有数据月份的平均值，两者与月份列完全对得上。"
-             "口径：仅统计 Flag=100 的正式单据，并剔除 6 个物料品类（Category_No 201/202/103/118/120/507：门店用品、非库存赠品样品、GWP、物料、配件、N2）。"
-             "交叉表中「-」表示该月无出库记录（无业务），与「0.00%（有单但一件未配送）」不同。"],
-            ["19", "⑭ 每周作业监控",
+             "7 个存货地各含 SKU 数、数量与金额三列，另加合计数量、合计金额列；存货地可扩展（在合计列前插入 3 列即可）。",
+             "One row per brand; the brand name is followed by Sku_Count (COUNT(DISTINCT gdid) per brand). "
+             "Each of the 7 storage locations has SKU Count / Qty / Amount columns, plus total Qty and total "
+             "Amount. Locations are extensible (insert 3 columns before the total column)."),
+            ("⑩ 呆滞库存 Slow-moving", "10. Slow-moving stock",
+             "按品牌分行，直接给出 4 档动销 SKU 数：≤30 / 31-90 / 91-180 / >180 天，"
+             "另含合计、各档占比% 与呆滞率（不再单列商品品项 Sku_Count）；呆滞率 =（91-180 + >180）÷ 合计。",
+             "One row per brand with the number of active SKUs in 4 aging buckets: <=30 / 31-90 / 91-180 / "
+             ">180 days, plus the total, each bucket share (%) and the slow-moving rate ((91-180 + >180) / "
+             "total). Sku_Count is no longer listed separately."),
+            ("⑪ 配送差异 Delivery Variance", "11. Delivery Variance",
+             "按 Ration_Dif 分三套完整纵向排列：短发 Short（1）/ 超发 Over（2）/ 全部差异 All Variances（1+2，SQL 单独聚合去重指标，与改造前口径一致）；"
+             "每套含「品牌 × 五时段」+「月度统计按品牌分块转置」（同 ③ 零售发货页），月度块 A 列标签为「类型·品牌」组合、块间留空白行、末块为该类型全品牌小计；"
+             "4 指标：差异门店数、差异订单数、差异行数、差异数量；无「件数环比」列。",
+             "Three complete vertical sets by Ration_Dif: Short (1) / Over (2) / All Variances (1+2, "
+             "de-duplicated metrics aggregated separately in SQL, same basis as before). Each set has "
+             "brand x five periods plus a monthly block transposed by brand (as in sheet 3); the monthly "
+             "block labels col A as type + brand, keeps a blank row between blocks and ends with an "
+             "all-brand subtotal for that type. Four metrics: stores with variance, orders with variance, "
+             "lines with variance, variance qty; no PCS MoM column."),
+            ("⑫ 配送满足率 Fill Rate（件数 + 行口径）", "12. Fill Rate (qty + line basis)",
+             "件数口径：分配满足率 = 分配总量 ÷ 订单总量，配送满足率 = 配送总量 ÷ 订单总量；"
+             "行口径（2026-11-11 新增）：订单行数、配送满足行数、配送行数满足率 = 满足行数 ÷ 订单行数，"
+             "其中「满足行」= 该明细行 Delivery_Qty ≥ Order_Qty（整行足量配送）。合计行按整体重算（不是各行平均）。"
+             "口径：仅统计 Flag=100 的正式单据，并剔除 6 个物料品类（Category_No 201/202/103/118/120/507：门店用品、非库存赠品样品、GWP、物料、配件、N2）。",
+             "Qty basis: allocation fill rate = allocated / ordered; delivery fill rate = delivered / "
+             "ordered. Line basis (added 2026-11-11): order lines, fulfilled lines, line fill rate = "
+             "fulfilled lines / order lines, where a line counts as fulfilled when Delivery_Qty >= "
+             "Order_Qty. The total row is recomputed on the aggregate, not averaged across rows. Scope: "
+             "only Flag=100 documents, excluding 6 material categories (Category_No 201/202/103/118/120/507: "
+             "store supplies, non-stock samples, GWP, material, accessories, N2)."),
+            ("⑬ 配送满足率分析 Fill Rate Analysis", "13. Fill Rate Analysis",
+             "「门店 · 品牌 × 月份」交叉表，值为配送行数满足率%（行口径，2026-11-11 起由件数口径改为行口径）。"
+             "月份列与「年度合计」「月均」统一按百分比显示（% 前 2 位小数）。"
+             "年度合计 = 窗口内 Σ满足行数 ÷ Σ订单行数（按行数整体重算，不是 12 个月百分比相加）；"
+             "月均 = 有数据月份满足率的算术平均（反映「典型月份」水平，与年度合计口径不同）。"
+             "「-」表示该月无出库记录（无业务），与「0.00%（有单但一行未足量配送）」不同。",
+             "Store + brand x month cross-tab, values = delivery line fill rate % (line basis since "
+             "2026-11-11). Month columns, the annual total and the monthly average are all shown as "
+             "percentages with 2 decimals. Annual = sum of fulfilled lines / sum of order lines within the "
+             "window (recomputed, not a sum of 12 monthly percentages); monthly average = arithmetic mean "
+             "of the months with data (a typical-month view, a different basis from the annual figure). "
+             "\"-\" means no outbound record in that month, which differs from 0.00% (orders exist but no "
+             "line was fully delivered)."),
+            ("⑭ 品牌配送满足率分析 Brand Fill Rate Analysis", "14. Brand Fill Rate Analysis",
+             "只按「品牌 × 月份」聚合、不拆门店，口径与 ⑬ 相同（配送行数满足率）。"
+             "第一部分所有品牌放在同一张表里：品牌为行、月份为列（近 12 个月），单元格 = 满足率%，不分品牌分块、无空白分隔行；「-」表示该月无出库记录。"
+             "第二部分为折线图，所有品牌画在同一张图上（X = 月份，Y = 满足率%），便于横向比较品牌间差距。",
+             "Aggregated by brand x month only (no store split), same basis as sheet 13. Part 1 puts all "
+             "brands in one table: brands as rows, months as columns (last 12 months), cell = fill rate %; "
+             "no brand blocks and no blank separator rows; \"-\" means no outbound record in that month. "
+             "Part 2 is a line chart with all brands on the same chart (X = month, Y = fill rate %) for easy "
+             "comparison across brands."),
+            ("⑮ 每周作业监控", "15. Weekly Operations",
              "独立周报页：行 = 周一~周日 + Total，列 = 入库收货 / 入库上架 / 拣货(按行·按件) / 出库 / 考勤；"
              "数据范围固定为上周一~上周日，与日报的「今日/本周/本月」口径无关。"
              "按货主（Owner_ID）各建一页，页签名为「每周作业监控 Weekly Ops W01」这类形式，标题注明第几页；"
              "某货主只在部分环节有单时对应列显示 0，属正常。"
-             "另有同名独立周报文件 Warehouse_Operations_Weekly_*.xlsx 单独发邮件，内容与本页相同。"
+             "另有同名独立周报文件 Weekly_WH_Ops_Report_*.xlsx 单独发邮件，内容与本页相同。"
              "Putaway 按上架作业日归集（非收货日），故单日会出现负差异或 >100%，周合计才可比；"
-             "Picking 完成率可 >100%（超拣）。考勤三列与 Delivery Complaint 无 WMS 数据源，留空/记 0。"],
-            ["20", "配色",
+             "Picking 完成率可 >100%（超拣）。考勤三列与 Delivery Complaint 无 WMS 数据源，留空/记 0。",
+             "Standalone weekly sheet: rows = Mon-Sun + Total; columns = Inbound Receiving / Putaway / "
+             "Picking (lines and pcs) / Outbound / Attendance. The range is fixed to last Monday-Sunday and "
+             "is independent of the daily Today/Week/Month periods. One sheet per owner (Owner_ID), tab "
+             "named like Weekly Ops W01 with the page number in the title; a column shows 0 when the owner "
+             "had no activity in that step, which is normal. The same content is also sent as a separate "
+             "weekly file Weekly_WH_Ops_Report_*.xlsx by email. Putaway is grouped by the putaway operation "
+             "date (not the receiving date), so a single day can show a negative variance or >100%; only the "
+             "weekly total is comparable. Picking completion can exceed 100% (over-picking). Attendance and "
+             "Delivery Complaint have no WMS source and are left blank / 0."),
+            ("口径天数（关键）", "Days basis (key)",
+             "本页末尾「口径参数 Inputs」区的两个黄色格 = 本月已进行天数、上月总天数，由程序按报表基准日自动计算；"
+             "明细表的「日均」与环比均以这两天数为基准。",
+             "The two yellow cells in the Inputs block at the bottom of this sheet are the days elapsed in "
+             "the current month and the total days of last month, both computed by the program from the "
+             "report date. Daily averages and MoM in the detail sheets use these two numbers."),
+            ("日均指标", "Daily averages",
+             "各明细表月度区末行「本月日均」= 本月累计 ÷ 本月已进行天数，用于剔除天数差异后的真实节奏对比。",
+             "The last row of each monthly block, MTD daily average = month-to-date total / days elapsed this "
+             "month, so months can be compared on a like-for-like daily rhythm."),
+            ("退货汇总", "Returns summary",
+             "总览页将三类退货按品牌加总为退货合计与退货率，一页看清逆向物流压力。",
+             "The overview sheet adds the three return types per brand into total returns and return rate, so "
+             "reverse-logistics pressure is visible on one page."),
+            ("发货箱数", "Picked cartons",
+             "五时段发货箱数均为实际拣货录入（黄底加粗），不由订单数量折算；日均箱数 = 本月箱数 ÷ 本月已进行天数。",
+             "Picked cartons in all five periods come from actual picking entries (highlighted), not "
+             "converted from order qty; daily cartons = MTD cartons / days elapsed this month."),
+            ("配色", "Colour coding",
              "蓝=到货 绿=零售 橙=批发 紫=领用 红/深橙/紫红=三类退货，看颜色即知业务渠道；"
-             "集装箱跟踪页状态列浅黄=未完成、浅绿=已完成；整行浅红=未完成且验收日期超过 5 天（滞留预警）。"],
-            ["21", "更新",
-             "报表由程序按基准日自动重算，保留黄色合计行与公式，直接覆盖品牌行数据即可；建议更新前备份。"],
+             "集装箱跟踪页状态列浅黄=未完成、浅绿=已完成；整行浅红=未完成且验收日期超过 5 天（滞留预警）。",
+             "Blue = receiving, green = retail, orange = wholesale, purple = requisition, red / dark orange "
+             "/ magenta = the three return types, so colour alone shows the channel. On the container "
+             "tracking sheet the status cell is light yellow = inspecting, light green = completed; a light "
+             "red row = inspecting with more than 5 days since receipt (aging alert)."),
+            ("更新", "Refresh",
+             "报表由程序按基准日自动重算，保留黄色合计行与公式，直接覆盖品牌行数据即可；建议更新前备份。",
+             "The report is recalculated from the report date by the program. Keep the yellow total rows and "
+             "formulas and simply overwrite the brand rows. Back up the file before refreshing."),
         ]
 
         # 日报工作簿不含周报页时，去掉这一条说明（编号在下面统一重排）
         if not include_weekly:
-            guides = [g for g in guides if "每周作业监控" not in str(g[1])]
+            guides = [g for g in guides if "每周作业监控" not in str(g[0])]
 
-        for i, row_data in enumerate(guides, start=2):
-            for col, val in enumerate(row_data, start=1):
-                if col == 1:
-                    val = str(i - 1)          # 编号按实际条目重排，保证 1..N 连续
+        def _guide_lines(text: str, width: int) -> int:
+            """估算某列在给定列宽下需要的行数（中文按 2 个宽度单位）。"""
+            units = sum(2 if ord(ch) > 127 else 1 for ch in str(text))
+            return max(1, math.ceil(units / max(width - 2, 8)))
+
+        # 行 2: 表头（5 列：序号 / 主题中英 / 说明中英）
+        headers5 = ["序号\nNo.", "主题 Topic（中文）", "Topic (English)",
+                    "说明 Description（中文）", "Description (English)"]
+        for col, h in enumerate(headers5, start=1):
+            cell = ws.cell(row=2, column=col, value=h)
+            cell.font = FONT_DASH_BAND
+            cell.fill = FILL_DARK_BLUE
+            cell.alignment = ALIGN_CENTER
+            cell.border = BORDER_BF
+        ws.row_dimensions[2].height = 30
+
+        for i, row_data in enumerate(guides, start=3):
+            cn_title, en_title, cn_desc, en_desc = row_data
+            values = [i - 2, cn_title, en_title, cn_desc, en_desc]
+            for col, val in enumerate(values, start=1):
                 cell = ws.cell(row=i, column=col, value=val)
                 cell.border = BORDER_BF
                 if col == 1:
                     cell.font = FONT_DASH_IDX
                     cell.alignment = ALIGN_CENTER
                     cell.fill = FILL_LABEL
-                elif col == 2:
+                elif col in (2, 3):
                     cell.font = FONT_DASH_LABEL
                     cell.alignment = ALIGN_LEFT
                     cell.fill = FILL_LABEL
                 else:
                     cell.font = FONT_DASH_TEXT
                     cell.alignment = ALIGN_LEFT
-            # 行高自适应：C 列宽 88，按显示宽度（中文=2）判断，2 行放不下就给 3 行高度
-            _txt = str(row_data[2])
-            _w = sum(2 if ord(ch) > 127 else 1 for ch in _txt)
-            ws.row_dimensions[i].height = 45 if _w > 176 else 30
+            # 行高自适应：D 列宽 58、E 列宽 64，取两列所需行数的较大值
+            n_lines = max(_guide_lines(cn_desc, 58), _guide_lines(en_desc, 64))
+            ws.row_dimensions[i].height = max(30, 15 * n_lines + 4)
 
         # ================= 口径参数（行号按说明条目数动态计算） =================
-        pr = 2 + len(guides) + 1          # 说明条目从第 2 行起，空一行后放口径参数
+        pr = 3 + len(guides) + 1          # 表头 1 行 + 条目 N 行，空一行后放口径参数
         ws.row_dimensions[pr - 1].height = 21.75
-        ws.merge_cells(start_row=pr, start_column=1, end_row=pr, end_column=3)
+        ws.merge_cells(start_row=pr, start_column=1, end_row=pr, end_column=5)
         cell = ws.cell(row=pr, column=1)
         cell.value = "口径参数 Inputs（按报表基准日自动计算，供核对口径）"
         cell.font = FONT_DASH_BAND
@@ -338,22 +463,27 @@ class ReportGenerator:
             ("上月总天数    Last Month Days", prev_days, "上月整月天数（用于环比与日均基准）"),
         ]
         for i, (label, value, desc) in enumerate(inputs, start=pr + 1):
+            # 5 列布局下：A:B 合并放标签（A 列仅 6 宽，单列放不下）、C 列放数值、D:E 合并放说明
+            ws.merge_cells(start_row=i, start_column=1, end_row=i, end_column=2)
             a = ws.cell(row=i, column=1, value=label)
             a.font = FONT_DASH_LABEL
             a.alignment = Alignment(horizontal="left", vertical="center")
             a.border = BORDER_BF
+            ws.cell(row=i, column=2).border = BORDER_BF
 
-            b = ws.cell(row=i, column=2, value=value)
+            b = ws.cell(row=i, column=3, value=value)
             b.font = Font(name="微软雅黑", size=10, bold=True, color="C55A11")
             b.fill = FILL_INPUT
             b.alignment = ALIGN_CENTER
             b.number_format = "#,##0"
             b.border = BORDER_BF
 
-            c = ws.cell(row=i, column=3, value=desc)
+            ws.merge_cells(start_row=i, start_column=4, end_row=i, end_column=5)
+            c = ws.cell(row=i, column=4, value=desc)
             c.font = FONT_DASH_TEXT
             c.alignment = ALIGN_LEFT
             c.border = BORDER_BF
+            ws.cell(row=i, column=5).border = BORDER_BF
             ws.row_dimensions[i].height = 25.5
 
         for r in range(pr + 3, pr + 6):
@@ -361,8 +491,10 @@ class ReportGenerator:
 
         # 列宽（对齐设计稿）
         ws.column_dimensions["A"].width = 6
-        ws.column_dimensions["B"].width = 32
-        ws.column_dimensions["C"].width = 88
+        ws.column_dimensions["B"].width = 30
+        ws.column_dimensions["C"].width = 34
+        ws.column_dimensions["D"].width = 58
+        ws.column_dimensions["E"].width = 64
 
     # ============================================================
     # Sheet 2: 汇总总览 Overview
@@ -886,6 +1018,7 @@ class ReportGenerator:
         title: str,
         subtitle: str,
         metrics: List[Dict[str, str]],
+        subtitle_en: str = "",
         data: Optional[Dict[str, List[Dict]]] = None,
         empty_columns: Optional[List[str]] = None,
         show_mom: bool = True,
@@ -903,6 +1036,9 @@ class ReportGenerator:
 
         Args:
             metrics: 指标定义 [{"key": "qty", "label": "订单数量\\nQty"}, ...]
+            subtitle_en: 英文副标题，与 subtitle 逐句对应。非空时在中文副标题下方
+                      再渲染一行（同底色、左对齐），表头与数据整体下移 1 行；
+                      留空则版式与旧版完全一致（不插行）。
             data: {query_name: [rows]}，其中
                   brand_period = 长表（period / brand_code / brand_name / 各指标）
                   monthly_12m  = 按月汇总（month / 各指标）
@@ -927,7 +1063,11 @@ class ReportGenerator:
         """
         ws = target_ws if target_ws is not None else self.wb.create_sheet(sheet_name)
         ro = row_offset
-        r1, r2, r3, r4 = 1 + ro, 2 + ro, 3 + ro, 4 + ro
+        # 副标题行：中文必有一行；subtitle_en 非空时其下再插一行英文，后续整体下移 1 行。
+        has_en = bool(str(subtitle_en or "").strip())
+        shift = 1 if has_en else 0
+        r1, r2, r2e = 1 + ro, 2 + ro, 3 + ro
+        r3, r4 = 3 + ro + shift, 4 + ro + shift      # 一级表头 / 二级表头
         empty_cols = set(empty_columns or [])
         num_metrics = len(metrics)
         period_defs = self.PERIOD_DEFS
@@ -1002,7 +1142,17 @@ class ReportGenerator:
             start_color=COLOR_GUIDE_BG, end_color=COLOR_GUIDE_BG, fill_type="solid")
         ws.row_dimensions[r2].height = 20
 
-        # ================= 行 3: 一级表头（时段） =================
+        # ================= 行 3: 英文副标题（可选） =================
+        if has_en:
+            ws.merge_cells(start_row=r2e, start_column=1, end_row=r2e, end_column=last_col)
+            cell = ws.cell(row=r2e, column=1, value=subtitle_en)
+            cell.font = FONT_SMALL
+            cell.alignment = ALIGN_LEFT
+            cell.fill = PatternFill(
+                start_color=COLOR_GUIDE_BG, end_color=COLOR_GUIDE_BG, fill_type="solid")
+            ws.row_dimensions[r2e].height = 20
+
+        # ================= 行 4: 一级表头（时段） =================
         ws.merge_cells(start_row=r3, start_column=1, end_row=r4, end_column=1)
         h = ws.cell(row=r3, column=1, value="品牌\nBrand")
         h.font = FONT_HEADER
@@ -1034,7 +1184,7 @@ class ReportGenerator:
             cell.fill = PatternFill(start_color=COLOR_HEADER_BG, end_color=COLOR_HEADER_BG, fill_type="solid")
             cell.border = THIN_BORDER
 
-        # ================= 行 4: 二级表头（指标） =================
+        # ================= 行 5: 二级表头（指标） =================
         for p_key, _label, _color in period_defs:
             for i, m in enumerate(metrics):
                 cell = ws.cell(row=r4, column=period_start[p_key] + i, value=m["label"])
@@ -1044,8 +1194,8 @@ class ReportGenerator:
                     start_color=COLOR_SUBHEADER_BG, end_color=COLOR_SUBHEADER_BG, fill_type="solid")
                 cell.border = THIN_BORDER
 
-        # ================= 行 5+: 数据行 =================
-        data_start_row = 5 + ro
+        # ================= 行 6+: 数据行 =================
+        data_start_row = 5 + ro + shift
         row = data_start_row
         brand_rows: Dict[str, int] = {}
         for code in brand_codes:
@@ -1203,7 +1353,7 @@ class ReportGenerator:
                 for col in range(3, last_col + 1):
                     ws.column_dimensions[get_column_letter(col)].width = 13
                 ws.column_dimensions[get_column_letter(15)].width = 16
-                ws.freeze_panes = "B5"
+                ws.freeze_panes = f"B{data_start_row}"
             self._last_block_end_row = block_end_row
             return ws
 
@@ -1336,7 +1486,7 @@ class ReportGenerator:
             ws.column_dimensions["A"].width = 24
             for col in range(2, last_col + 1):
                 ws.column_dimensions[get_column_letter(col)].width = 13
-            ws.freeze_panes = "B5"
+            ws.freeze_panes = f"B{data_start_row}"
         self._last_block_end_row = annual_row
 
         return ws
@@ -1358,6 +1508,11 @@ class ReportGenerator:
             sheet_name="2 收货 Receiving",
             title="② 收货  Receiving",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   验收口径：订单数 · SKU数 · 订单数量 · 验收数量 · 差异数量；按 operatedate 归集   ｜   月度统计按品牌分块转置（同 ③~⑧ 页）",
+            subtitle_en=(
+                "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
+                "   |   Receiving basis: Orders · SKU Count · Order Qty · Received Qty · Diff Qty, "
+                "grouped by operatedate   |   Monthly statistics transposed by brand (same as sheets ③~⑧)"
+            ),
             metrics=metrics,
             data=data,
             mom_metric_key="Po_Qty",
@@ -1378,6 +1533,12 @@ class ReportGenerator:
             sheet_name="3 零售发货 Retail",
             title="③ 零售发货 Retail Shipments",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
+            subtitle_en=(
+                "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
+                "   |   Monthly statistics (transposed by brand): col A merged per brand · col B metric · "
+                "cols C~N months · col O annual total; one blank row between blocks, "
+                "last block = all-brand subtotal"
+            ),
             metrics=metrics,
             data=data,
             monthly_by_brand=True,
@@ -1396,6 +1557,12 @@ class ReportGenerator:
             sheet_name="4 批发客户发货 Wholesale",
             title="④ 批发客户发货  Wholesale Shipments",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
+            subtitle_en=(
+                "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
+                "   |   Monthly statistics (transposed by brand): col A merged per brand · col B metric · "
+                "cols C~N months · col O annual total; one blank row between blocks, "
+                "last block = all-brand subtotal"
+            ),
             metrics=metrics,
             data=data,
             monthly_by_brand=True,
@@ -1414,6 +1581,12 @@ class ReportGenerator:
             sheet_name="5 领用部门 Requisition",
             title="⑤ 领用部门领用  Requisition",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
+            subtitle_en=(
+                "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
+                "   |   Monthly statistics (transposed by brand): col A merged per brand · col B metric · "
+                "cols C~N months · col O annual total; one blank row between blocks, "
+                "last block = all-brand subtotal"
+            ),
             metrics=metrics,
             data=data,
             monthly_by_brand=True,
@@ -1431,6 +1604,12 @@ class ReportGenerator:
             sheet_name="6 退货(门店) Returns",
             title="⑥ 退货-门店  Returns (Stores)",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
+            subtitle_en=(
+                "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
+                "   |   Monthly statistics (transposed by brand): col A merged per brand · col B metric · "
+                "cols C~N months · col O annual total; one blank row between blocks, "
+                "last block = all-brand subtotal"
+            ),
             metrics=metrics,
             data=data,
             monthly_by_brand=True,
@@ -1449,6 +1628,12 @@ class ReportGenerator:
             sheet_name="7 退货(批发) Wholesale",
             title="⑦ 退货-批发客户  Returns (Wholesale)",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
+            subtitle_en=(
+                "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
+                "   |   Monthly statistics (transposed by brand): col A merged per brand · col B metric · "
+                "cols C~N months · col O annual total; one blank row between blocks, "
+                "last block = all-brand subtotal"
+            ),
             metrics=metrics,
             data=data,
             monthly_by_brand=True,
@@ -1467,6 +1652,12 @@ class ReportGenerator:
             sheet_name="8 退货(部门) Dept",
             title="⑧ 退货-领回部门  Returns (Dept)",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
+            subtitle_en=(
+                "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
+                "   |   Monthly statistics (transposed by brand): col A merged per brand · col B metric · "
+                "cols C~N months · col O annual total; one blank row between blocks, "
+                "last block = all-brand subtotal"
+            ),
             metrics=metrics,
             data=data,
             monthly_by_brand=True,
@@ -1529,6 +1720,20 @@ class ReportGenerator:
         c.alignment = ALIGN_LEFT
         ws.row_dimensions[2].height = 30
 
+        # ---------- 行 3: 英文口径说明（与上行中文逐句对应） ----------
+        ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=last_col)
+        c = ws.cell(row=3, column=1, value=(
+            "Split into three sets by variance type: Short Delivery (Ration_Dif=1) / "
+            "Over Delivery (Ration_Dif=2) / All Variances (1+2, distinct metrics aggregated "
+            "separately in SQL)   |   Each set contains \u300cbrand \u00d7 five periods\u300d + "
+            "\u300cmonthly statistics transposed by brand\u300d; monthly block labels are "
+            "\u300ctype\u00b7brand\u300d combinations"))
+        c.font = FONT_SMALL
+        c.fill = PatternFill(start_color=COLOR_GUIDE_BG,
+                             end_color=COLOR_GUIDE_BG, fill_type="solid")
+        c.alignment = ALIGN_LEFT
+        ws.row_dimensions[3].height = 30
+
         # ---------- 三套完整纵向排列，套间留 1 个空白行 ----------
         row_offset = 3
         for g, heading, prefix in GROUPS:
@@ -1539,6 +1744,13 @@ class ReportGenerator:
                 subtitle=(f"口径：{heading}   ｜   按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月"
                           f"   ｜   月度统计按品牌分块转置（A列 {prefix}·品牌 · B列指标 · "
                           f"C~N月份 · O年度合计；块间留空白行，末块为该类型全品牌小计）"),
+                subtitle_en=(
+                    f"Basis: {prefix}   |   By brand \u00b7 five periods: Today / This Week / "
+                    f"Last Week / This Month / Last Month   |   Monthly statistics transposed by "
+                    f"brand (col A {prefix}\u00b7brand \u00b7 col B metric \u00b7 cols C~N months "
+                    f"\u00b7 col O annual total; one blank row between blocks, last block = "
+                    f"subtotal for all brands of this type)"
+                ),
                 metrics=metrics,
                 data=group_data,
                 show_mom=False,          # 配送差异不输出「件数环比」列
@@ -1552,13 +1764,121 @@ class ReportGenerator:
             end_row = getattr(self, "_last_block_end_row", row_offset + 20)
             row_offset = end_row + 2   # +2 => 中间留 1 个完全空白行
 
+        # ---------- 追加：差异行数 品牌（行）× 月份（列）矩阵 ----------
+        # 数据来自 monthly_12m_by_brand 的 ration_group=0（全部差异 = 短发 + 超发），
+        # 一行一品牌、一列一月份，值为「差异行数 line_cnt」，末尾合计列/行。
+        self._render_variance_lines_matrix(
+            ws, row_offset, split["monthly_12m_by_brand"][0]
+        )
+
         # ---------- 整页列宽 / 冻结 ----------
         ws.column_dimensions["A"].width = 26
         ws.column_dimensions["B"].width = 18
         for col in range(3, 16):
             ws.column_dimensions[get_column_letter(col)].width = 13
-        ws.freeze_panes = "B3"
+        ws.freeze_panes = "B4"
         return ws
+
+    def _render_variance_lines_matrix(self, ws, start_row: int,
+                                      rows: List[Dict[str, Any]]) -> int:
+        """
+        配送差异页附加块：差异行数 按 品牌（行）× 月份（列）。
+
+        Args:
+            ws: 目标 worksheet（复用「11 配送差异」页）
+            start_row: 起始行
+            rows: monthly_12m_by_brand 中 ration_group = 0 的行
+        Returns:
+            结束后的下一行行号
+        """
+        now = getattr(self, "report_date", None) or datetime.now()
+        months = []
+        for i in range(11, -1, -1):
+            y, m = now.year, now.month - i
+            while m <= 0:
+                m += 12
+                y -= 1
+            months.append(f"{y}-{m:02d}")
+        month_set = set(months)
+
+        # 聚合 {brand_code: {name, vals: {month: 差异行数}}}
+        agg: Dict[Any, Dict[str, Any]] = {}
+        for r in rows or []:
+            code = r.get("brand_code")
+            key = -1 if code is None else code
+            info = agg.setdefault(key, {"name": r.get("brand_name") or "", "vals": {}})
+            m = str(r.get("month") or "")
+            if m in month_set:
+                info["vals"][m] = info["vals"].get(m, 0) + float(r.get("line_cnt") or 0)
+
+        first_month_col = 2
+        total_col = first_month_col + len(months)
+        row = start_row
+
+        # 分区条
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=total_col)
+        c = ws.cell(row=row, column=1,
+                    value="⑦ 差异行数 按品牌 × 月份（全部差异 Ration_Dif = 1 + 2）"
+                          "　｜　行为品牌、列为月份，值为差异行数")
+        c.font = FONT_HEADER
+        c.fill = PatternFill(start_color=COLOR_SUBHEADER_BG,
+                             end_color=COLOR_SUBHEADER_BG, fill_type="solid")
+        c.alignment = ALIGN_LEFT
+        row += 1
+
+        # 表头
+        hdr = row
+        ws.cell(row=hdr, column=1, value="品牌\nBrand")
+        for i, m in enumerate(months):
+            ws.cell(row=hdr, column=first_month_col + i, value=m)
+        ws.cell(row=hdr, column=total_col, value="合计\nTotal")
+        for ci in range(1, total_col + 1):
+            cell = ws.cell(row=hdr, column=ci)
+            cell.font = FONT_HEADER
+            cell.alignment = ALIGN_CENTER
+            cell.fill = PatternFill(start_color=COLOR_HEADER_BG,
+                                    end_color=COLOR_HEADER_BG, fill_type="solid")
+            cell.border = THIN_BORDER
+        row += 1
+
+        # 数据行（数字编码按数值升序，未分类 -1 排最后）
+        def _key(k):
+            return (1, "") if k == -1 else (0, k)
+
+        data_first = row
+        for k in sorted(agg.keys(), key=_key):
+            info = agg[k]
+            ws.cell(row=row, column=1, value=self._brand_label(k, info["name"]))
+            tot = 0.0
+            for i, m in enumerate(months):
+                v = info["vals"].get(m, 0)
+                tot += v
+                ws.cell(row=row, column=first_month_col + i,
+                        value=int(round(v))).number_format = "#,##0"
+            ws.cell(row=row, column=total_col,
+                    value=int(round(tot))).number_format = "#,##0"
+            for ci in range(1, total_col + 1):
+                cell = ws.cell(row=row, column=ci)
+                cell.font = FONT_DATA
+                cell.alignment = ALIGN_LEFT if ci == 1 else ALIGN_CENTER
+                cell.border = THIN_BORDER
+            row += 1
+
+        # 合计行（各月 × 各品牌求和；每行差异只属一个品牌，可直接相加）
+        ws.cell(row=row, column=1, value="合计 Total")
+        for ci in range(first_month_col, total_col + 1):
+            letter = get_column_letter(ci)
+            ws.cell(row=row, column=ci,
+                    value=f"=SUM({letter}{data_first}:{letter}{row - 1})"
+                    ).number_format = "#,##0"
+        for ci in range(1, total_col + 1):
+            cell = ws.cell(row=row, column=ci)
+            cell.font = FONT_TOTAL
+            cell.alignment = ALIGN_CENTER
+            cell.fill = PatternFill(start_color=COLOR_TOTAL_BG,
+                                    end_color=COLOR_TOTAL_BG, fill_type="solid")
+            cell.border = THIN_BORDER
+        return row + 1
 
     # ============================================================
     # 特殊 Sheet: 库存 Inventory
@@ -1583,12 +1903,13 @@ class ReportGenerator:
             logger.warning("库存页未取到 inventory_sku_count 结果，Sku_Count 列填 0")
 
         # ---------- 汇总为 品牌 × 存货地 矩阵 ----------
-        # brands: {brand_id: {"name": 品牌名, "cells": {dept_id: (qty, amount)}}}
+        # brands: {brand_id: {"name": 品牌名, "cells": {dept_id: (sku, qty, amount)}}}
         brands: Dict[Any, Dict[str, Any]] = {}
         dept_names: Dict[str, str] = {}
         for r in rows:
             bid = r.get("Brand_ID")
             dept = str(r.get("Department_ID") or "").strip()
+            sku = int(r.get("Sku_Count") or 0)
             qty = float(r.get("Inventory_Qty") or 0)
             amt = float(r.get("Inventory_Amount") or 0)
             if bid not in brands:
@@ -1596,16 +1917,21 @@ class ReportGenerator:
             if dept and dept not in dept_names:
                 dept_names[dept] = (r.get("Department_Name") or "").strip()
             prev = brands[bid]["cells"].get(dept)
-            brands[bid]["cells"][dept] = (prev[0] + qty, prev[1] + amt) if prev else (qty, amt)
+            # 同一 品牌×存货地 只应有一行（SQL 已 GROUP BY），累加仅为容错
+            brands[bid]["cells"][dept] = (
+                (prev[0] + sku, prev[1] + qty, prev[2] + amt) if prev else (sku, qty, amt)
+            )
 
         # 存货地按编码升序，动态生成列
         # 实际库位: 000000 Normal / 000001 Damaged / 000008 Marketing / 000009 Near Expiry
         #           777777 Discrepancy / 888888 lock dept / 999999 Overseas
+        # 每个存货地占 3 列：SKU数 / 数量 / 金额
         depts = sorted(dept_names.keys())
         n_dept = len(depts)
-        sku_col = 3                     # C 列：商品品项 Sku_Count
-        first_dept_col = 4              # D 列起：各存货地 数量/金额 对
-        total_col = first_dept_col + n_dept * 2   # 合计-数量列
+        cols_per_dept = 3
+        sku_col = 3                     # C 列：商品品项 Sku_Count（品牌级去重合计）
+        first_dept_col = 4              # D 列起：各存货地 SKU数/数量/金额 三列
+        total_col = first_dept_col + n_dept * cols_per_dept   # 合计-数量列
         last_col = total_col + 1                  # 合计-金额列
 
         # ---------- 标题 ----------
@@ -1628,10 +1954,11 @@ class ReportGenerator:
         for d in depts:
             label = f"{d} {dept_names.get(d, '')}".strip()
             ws.cell(row=2, column=col, value=label)
-            ws.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + 1)
-            ws.cell(row=3, column=col, value="数量\nQty")
-            ws.cell(row=3, column=col + 1, value="金额\nAmount")
-            col += 2
+            ws.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + 2)
+            ws.cell(row=3, column=col, value="SKU数\nSKU Count")
+            ws.cell(row=3, column=col + 1, value="数量\nQty")
+            ws.cell(row=3, column=col + 2, value="金额\nAmount")
+            col += cols_per_dept
         ws.cell(row=2, column=total_col, value="合计 Total")
         ws.merge_cells(start_row=2, start_column=total_col, end_row=2, end_column=total_col + 1)
         ws.cell(row=3, column=total_col, value="数量\nQty")
@@ -1671,12 +1998,13 @@ class ReportGenerator:
                 row_qty = 0.0
                 row_amt = 0.0
                 for d in depts:
-                    qty, amt = info["cells"].get(d, (0.0, 0.0))
-                    ws.cell(row=row, column=c, value=qty).number_format = "#,##0"
-                    ws.cell(row=row, column=c + 1, value=amt).number_format = "#,##0.00"
+                    sku, qty, amt = info["cells"].get(d, (0, 0.0, 0.0))
+                    ws.cell(row=row, column=c, value=sku).number_format = "#,##0"
+                    ws.cell(row=row, column=c + 1, value=qty).number_format = "#,##0"
+                    ws.cell(row=row, column=c + 2, value=amt).number_format = "#,##0.00"
                     row_qty += qty
                     row_amt += amt
-                    c += 2
+                    c += cols_per_dept
                 ws.cell(row=row, column=total_col, value=row_qty).number_format = "#,##0"
                 ws.cell(row=row, column=total_col + 1, value=row_amt).number_format = "#,##0.00"
                 for cc in range(1, last_col + 1):
@@ -1704,10 +2032,15 @@ class ReportGenerator:
             cell.fill = PatternFill(start_color=COLOR_TOTAL_BG, end_color=COLOR_TOTAL_BG, fill_type="solid")
             cell.border = THIN_BORDER
             if c >= sku_col:
-                is_qty = (c == sku_col) or (c == total_col) or (
-                    c >= first_dept_col and (c - first_dept_col) % 2 == 0
-                )
-                cell.number_format = "#,##0" if is_qty else "#,##0.00"
+                if c == sku_col or c == total_col:
+                    cell.number_format = "#,##0"          # 品牌级 SKU 数 / 合计数量
+                elif c == total_col + 1:
+                    cell.number_format = "#,##0.00"       # 合计金额
+                else:
+                    # 存货地三列：SKU数(0) / 数量(1) 为整数，金额(2) 两位小数
+                    cell.number_format = (
+                        "#,##0" if (c - first_dept_col) % cols_per_dept in (0, 1) else "#,##0.00"
+                    )
 
         # ---------- 列宽 / 冻结 ----------
         ws.column_dimensions["A"].width = 12
@@ -1723,15 +2056,17 @@ class ReportGenerator:
         """Sheet 11: 呆滞库存"""
         ws = self.wb.create_sheet("10 呆滞库存 Slow-moving")
         ws.append(["呆滞库存  Slow-moving（按品牌 · 动销天数分档）"])
-        ws.merge_cells("A1:M1")
+        ws.merge_cells("A1:L1")
         ws["A1"].font = FONT_TITLE
         ws["A1"].fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
         ws["A1"].alignment = ALIGN_CENTER
         ws.row_dimensions[1].height = 25
 
+        # 列序（12 列）：A 品牌编码 / B 品牌名称 / C~F 四档动销 SKU 数 / G 合计
+        #                H~K 各档占比% / L 呆滞率%
+        # 说明: 按用户要求去掉原 C 列「商品品项 Sku_Count」，后续列整体左移一位。
         headers = [
             "品牌编码\nBrand Code", "品牌名称\nBrand Name",
-            "商品品项\nSku_Count",
             "≤30天\n0-30d", "31-90天\n31-90d", "91-180天\n91-180d", ">180天\n>180d",
             "合计\nTotal", "≤30占比%\n0-30%", "31-90占比%\n31-90%",
             "91-180占比%\n91-180%", ">180占比%\n>180%", "呆滞率%\nSlow Rate"
@@ -1749,7 +2084,7 @@ class ReportGenerator:
         start_row = 3
         if not rows:
             ws.cell(row=start_row, column=1, value="暂无呆滞库存数据")
-            ws.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=13)
+            ws.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=12)
             cell = ws.cell(row=start_row, column=1)
             cell.font = FONT_DATA
             cell.alignment = ALIGN_CENTER
@@ -1766,24 +2101,22 @@ class ReportGenerator:
 
                 ws.cell(row=row, column=1, value=r.get("Brand_ID"))
                 ws.cell(row=row, column=2, value=(r.get("Brand_Name") or "").strip())
-                # C 列：SQL 返回的 Sku_Count（该品牌 SKU 品项数）
-                ws.cell(row=row, column=3,
-                        value=int(r.get("Sku_Count") or 0)).number_format = "#,##0"
-                for i, v in enumerate([b30, b90, b180, bmore, total], start=4):
+                # C~G：四档 SKU 数 + 合计（不再输出商品品项 Sku_Count 列）
+                for i, v in enumerate([b30, b90, b180, bmore, total], start=3):
                     ws.cell(row=row, column=i, value=v).number_format = "#,##0"
-                # 各段占比 = 段数量 / 合计（合计列已右移到 H）
-                for c, src in zip(range(9, 13), range(4, 8)):
+                # 各段占比 = 段数量 / 合计（合计列已左移到 G）
+                for c, src in zip(range(8, 12), range(3, 7)):
                     ws.cell(
                         row=row, column=c,
-                        value=f"=IF($H{row}=0,0,{get_column_letter(src)}{row}/$H{row})",
+                        value=f"=IF($G{row}=0,0,{get_column_letter(src)}{row}/$G{row})",
                     ).number_format = "0.00%"
-                # 呆滞率 = (91-180天 + >180天) / 合计 → (F+G)/H
+                # 呆滞率 = (91-180天 + >180天) / 合计 → (E+F)/G
                 ws.cell(
-                    row=row, column=13,
-                    value=f"=IF($H{row}=0,0,(F{row}+G{row})/$H{row})",
+                    row=row, column=12,
+                    value=f"=IF($G{row}=0,0,(E{row}+F{row})/$G{row})",
                 ).number_format = "0.00%"
 
-                for c in range(1, 14):
+                for c in range(1, 13):
                     cell = ws.cell(row=row, column=c)
                     cell.font = FONT_DATA
                     cell.alignment = ALIGN_CENTER
@@ -1795,32 +2128,32 @@ class ReportGenerator:
         ws.cell(row=total_row, column=1, value="合计 Total")
         ws.merge_cells(f"A{total_row}:B{total_row}")
         if rows:
-            # C 列 Sku_Count 与 D~H 分档/合计列一并求和
-            for c in range(3, 9):
+            # C~G 列（四档 + 合计）求和
+            for c in range(3, 8):
                 col_letter = get_column_letter(c)
                 ws.cell(row=total_row, column=c, value=f"=SUM({col_letter}{start_row}:{col_letter}{total_row - 1})")
             # 合计占比按整体计算，而非各行平均
-            for c, src in zip(range(9, 13), range(4, 8)):
+            for c, src in zip(range(8, 12), range(3, 7)):
                 src_letter = get_column_letter(src)
                 ws.cell(
                     row=total_row, column=c,
-                    value=f"=IF($H{total_row}=0,0,{src_letter}{total_row}/$H{total_row})",
+                    value=f"=IF($G{total_row}=0,0,{src_letter}{total_row}/$G{total_row})",
                 ).number_format = "0.00%"
             ws.cell(
-                row=total_row, column=13,
-                value=f"=IF($H{total_row}=0,0,(F{total_row}+G{total_row})/$H{total_row})",
+                row=total_row, column=12,
+                value=f"=IF($G{total_row}=0,0,(E{total_row}+F{total_row})/$G{total_row})",
             ).number_format = "0.00%"
 
-        for c in range(1, 14):
+        for c in range(1, 13):
             cell = ws.cell(row=total_row, column=c)
             cell.font = FONT_TOTAL
             cell.alignment = ALIGN_CENTER
             cell.fill = PatternFill(start_color=COLOR_TOTAL_BG, end_color=COLOR_TOTAL_BG, fill_type="solid")
             cell.border = THIN_BORDER
-            if 3 <= c <= 8:
+            if 3 <= c <= 7:
                 cell.number_format = "#,##0"
 
-        for c in range(1, 14):
+        for c in range(1, 13):
             ws.column_dimensions[get_column_letter(c)].width = 14
         ws.freeze_panes = "C3"
 
@@ -1887,14 +2220,34 @@ class ReportGenerator:
         ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=last_col)
         cell = ws.cell(
             row=2, column=1,
-            value=(f"按单据首次验收日 Receive_Date 归集 · 滚动 30 天含当天 "
+            value=(f"一、二段按单据首次验收日 Receive_Date 归集 · 滚动 30 天含当天 "
                    f"（{d_start:%Y-%m-%d} ~ {rd:%Y-%m-%d}）   ｜   "
                    "未完成：全部品牌连续显示   ｜   已完成：按品牌分块（块间留空白行）   ｜   "
+                   "第三段月度收货统计：近 12 个自然月（每月 1 号至月末），品牌为行、月份为列   ｜   "
                    "Po单号取验收单备注 note；排除 flag=99 作废单与货主 W90"),
         )
         cell.font = FONT_SMALL
         cell.alignment = ALIGN_LEFT
-        ws.row_dimensions[2].height = 22
+        ws.row_dimensions[2].height = 32
+
+        # ---------- 行 3: 英文副标题（与上行中文逐句对应） ----------
+        ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=last_col)
+        cell = ws.cell(
+            row=3, column=1,
+            value=(f"Parts 1 & 2 grouped by first receiving date Receive_Date \u00b7 rolling 30 days "
+                   f"including today ({d_start:%Y-%m-%d} ~ {rd:%Y-%m-%d})   |   "
+                   "Inspecting: all brands in one continuous list   |   "
+                   "Completed: grouped by brand (blank row between blocks)   |   "
+                   "Part 3 monthly container receipts: last 12 calendar months "
+                   "(1st to month end), brands as rows, months as columns   |   "
+                   "PO No taken from receiving-sheet remark note; flag=99 voided sheets and "
+                   "owner W90 excluded"),
+        )
+        cell.font = FONT_SMALL
+        cell.alignment = ALIGN_LEFT
+        cell.fill = PatternFill(start_color=COLOR_GUIDE_BG,
+                                end_color=COLOR_GUIDE_BG, fill_type="solid")
+        ws.row_dimensions[3].height = 32
 
         rows = self._extract_rows(data, "container_tracking")
 
@@ -2006,7 +2359,7 @@ class ReportGenerator:
         completed = [r for r in rows if str(r.get("Flag") or "").upper() != "INSPECTING"]
 
         # ---------- 第一部分：未完成，所有品牌在一起 ----------
-        row = 3
+        row = 4
         _band(row, f"一、未完成 INSPECTING（flag = 0）   ·   共 {len(inspecting)} 单"
                    f"   ·   浅红行 = 验收日期距 {rd:%Y-%m-%d} 超过 5 天（滞留预警）")
         row += 1
@@ -2064,11 +2417,122 @@ class ReportGenerator:
                             ic.fill = fill_header
                             ic.border = THIN_BORDER
 
+        # ---------- 第三部分：集装箱月度收货统计（品牌为行 · 月份为列）----------
+        # 数据来源: 同文件 @query:monthly_container（与上面两段同一批验收单，
+        # 只是不加 30 天窗口，改为按**自然月**取近 12 个月；箱量只统计标准箱号）。
+        # 月份列由报表基准日生成固定 12 个（1 号~月末），
+        # 即使某月全品牌都没有箱号（SQL 不返回该月）也不会少一列。
+        row += 1
+        monthly_rows = self._extract_rows(data, "monthly_container")
+        months: List[str] = []
+        for i in range(11, -1, -1):
+            y, m = rd.year, rd.month - i
+            while m <= 0:
+                m += 12
+                y -= 1
+            months.append(f"{y}-{m:02d}")
+
+        # 分区条宽度按月度块实际列数合并（12 个月份列 → A:R）
+        band_last_col = (2 + len(months) + 1) if months else last_col
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=band_last_col)
+        c = ws.cell(row=row, column=1,
+                    value=(f"三、集装箱月度收货统计 MONTHLY CONTAINER RECEIPTS"
+                           f"   ·   品牌为行、月份为列   ·   值为去重标准箱号数"
+                           f"（4 位大写字母 + 数字）   ·   近 {len(months)} 个自然月"
+                           f"（{months[0]} ~ {months[-1]}，每月 1 号至月末）"))
+        c.font = FONT_DASH_BAND
+        c.fill = fill_band
+        c.alignment = ALIGN_LEFT
+        ws.row_dimensions[row].height = 24
+        row += 1
+
+        if not months:
+            _empty(row, "暂无集装箱月度收货数据  No monthly container data")
+            row += 1
+        else:
+            last_m_col = 2 + len(months)          # 最后一个月份列
+            total_col = last_m_col + 1            # 合计列
+
+            # 表头
+            ws.cell(row=row, column=1, value="品牌编码\nBrand Code")
+            ws.cell(row=row, column=2, value="品牌名称\nBrand Name")
+            for i, m in enumerate(months):
+                ws.cell(row=row, column=3 + i, value=m)
+            ws.cell(row=row, column=total_col, value="合计\nTotal")
+            for ci in range(1, total_col + 1):
+                cell = ws.cell(row=row, column=ci)
+                cell.font = FONT_HEADER
+                cell.alignment = ALIGN_CENTER
+                cell.fill = fill_header
+                cell.border = THIN_BORDER
+            ws.row_dimensions[row].height = 32
+            row += 1
+
+            # 聚合 {brand_code: {name, vals{month: 箱量}}}
+            monthly_agg: Dict[Any, Dict[str, Any]] = {}
+            for r in monthly_rows:
+                code = _brand_code(r)
+                info = monthly_agg.setdefault(
+                    code, {"name": str(r.get("Brand_Name") or "").strip(), "vals": {}}
+                )
+                if not info["name"]:
+                    info["name"] = str(r.get("Brand_Name") or "").strip()
+                m = str(r.get("month") or "").strip()
+                if m:
+                    info["vals"][m] = info["vals"].get(m, 0) + int(_num(r.get("Container_Count")) or 0)
+
+            data_first = row
+            month_tot = {m: 0 for m in months}
+            for code in sorted(monthly_agg.keys(), key=_brand_sort_key):
+                info = monthly_agg[code]
+                ws.cell(row=row, column=1,
+                        value="未分类" if code == -1 else code)
+                ws.cell(row=row, column=2,
+                        value=info["name"] or ("未分类 Unclassified" if code == -1 else ""))
+                row_tot = 0
+                for i, m in enumerate(months):
+                    v = int(info["vals"].get(m, 0))
+                    row_tot += v
+                    month_tot[m] += v
+                    ws.cell(row=row, column=3 + i, value=v).number_format = "#,##0"
+                ws.cell(row=row, column=total_col,
+                        value=row_tot).number_format = "#,##0"
+                for ci in range(1, total_col + 1):
+                    cell = ws.cell(row=row, column=ci)
+                    cell.font = FONT_DATA
+                    cell.alignment = ALIGN_LEFT if ci <= 2 else ALIGN_CENTER
+                    cell.border = THIN_BORDER
+                ws.row_dimensions[row].height = 20
+                row += 1
+
+            # 合计行：各月求和 + 总计（每只箱只属一个品牌，可直接相加）
+            ws.cell(row=row, column=1, value="合计 Total")
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+            grand = 0
+            for i, m in enumerate(months):
+                ws.cell(row=row, column=3 + i,
+                        value=month_tot[m]).number_format = "#,##0"
+                grand += month_tot[m]
+            ws.cell(row=row, column=total_col, value=grand).number_format = "#,##0"
+            for ci in range(1, total_col + 1):
+                cell = ws.cell(row=row, column=ci)
+                cell.font = FONT_TOTAL
+                cell.alignment = ALIGN_LEFT if ci <= 2 else ALIGN_CENTER
+                cell.fill = FILL_OV_TOTAL
+                cell.border = THIN_BORDER
+            ws.row_dimensions[row].height = 20
+
         # ---------- 列宽 / 冻结 ----------
-        widths = [12, 20, 14, 22, 44, 18, 13, 21, 21, 21, 13, 13, 13]
+        # A~M 需同时照顾上面两段明细表与下面月度矩阵：
+        # 把「Po单号」(E) 由 44 收窄到 26、三个时间列由 21 收到 18，
+        # 使月度块的月份列宽落在 13~26 区间，不至于出现一根 44 宽的月份列。
+        widths = [12, 20, 14, 22, 26, 18, 13, 18, 18, 18, 13, 13, 13]
         for c, w in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(c)].width = w
-        ws.freeze_panes = "C3"
+        # 月度块可能超过 M 列（月份多时），新增列统一 13
+        for c in range(14, 40):
+            ws.column_dimensions[get_column_letter(c)].width = 13
+        ws.freeze_panes = "C4"
         return ws
 
     # ============================================================
@@ -2077,8 +2541,8 @@ class ReportGenerator:
     def add_fill_rate_sheet(self, data=None):
         """Sheet 13: 配送满足率"""
         ws = self.wb.create_sheet("12 配送满足率 Fill Rate")
-        ws.append(["⑫ 配送满足率 Fill Rate（按门店 / 品牌 / 月份明细）"])
-        ws.merge_cells("A1:J1")
+        ws.append(["⑫ 配送满足率 Fill Rate（按门店 / 品牌 / 月份明细，件数口径 + 行口径）"])
+        ws.merge_cells("A1:M1")
         ws["A1"].font = FONT_TITLE
         ws["A1"].fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
         ws["A1"].alignment = ALIGN_CENTER
@@ -2088,7 +2552,10 @@ class ReportGenerator:
             "门店编码\nStore Code", "门店名称\nStore Name",
             "品牌编码\nBrand Code", "品牌名称\nBrand Name",
             "月份\nMonth", "订单总量\nOrdered", "分配总量\nAllocated",
-            "配送总量\nDelivered", "分配满足率%\nAlloc Fill Rate", "配送满足率%\nDeliv Fill Rate"
+            "配送总量\nDelivered", "分配满足率%\nAlloc Fill Rate", "配送满足率%\nDeliv Fill Rate",
+            # 2026-11-11 新增：行口径三列
+            "订单行数\nOrder Lines", "配送满足行数\nDelivered Lines",
+            "配送行数满足率%\nLine Fill Rate",
         ]
         ws.append(headers)
         for c, h in enumerate(headers, 1):
@@ -2103,7 +2570,7 @@ class ReportGenerator:
         start_row = 3
         if not rows:
             ws.cell(row=start_row, column=1, value="暂无配送满足率数据")
-            ws.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=10)
+            ws.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=13)
             cell = ws.cell(row=start_row, column=1)
             cell.font = FONT_DATA
             cell.alignment = ALIGN_CENTER
@@ -2148,7 +2615,12 @@ class ReportGenerator:
                     ws.cell(row=row, column=c, value=float(r.get(key) or 0)).number_format = "#,##0"
                 for c, key in ((9, "alloc_fill_rate"), (10, "deliv_fill_rate")):
                     ws.cell(row=row, column=c, value=float(r.get(key) or 0)).number_format = "0.00%"
-                for c in range(1, 11):
+                # 行口径：订单行数 / 配送满足行数（整数）+ 配送行数满足率（百分比）
+                for c, key in ((11, "order_line_count"), (12, "delivered_line_count")):
+                    ws.cell(row=row, column=c, value=float(r.get(key) or 0)).number_format = "#,##0"
+                ws.cell(row=row, column=13,
+                        value=float(r.get("delivery_line_fill_rate") or 0)).number_format = "0.00%"
+                for c in range(1, 14):
                     cell = ws.cell(row=row, column=c)
                     cell.font = FONT_DATA
                     cell.alignment = ALIGN_CENTER
@@ -2160,7 +2632,7 @@ class ReportGenerator:
         ws.cell(row=total_row, column=1, value="合计 Total")
         ws.merge_cells(start_row=total_row, start_column=1, end_row=total_row, end_column=5)
         if rows:
-            for c in (6, 7, 8):
+            for c in (6, 7, 8, 11, 12):
                 col_letter = get_column_letter(c)
                 ws.cell(
                     row=total_row, column=c,
@@ -2174,15 +2646,20 @@ class ReportGenerator:
                 row=total_row, column=10,
                 value=f"=IF($F{total_row}=0,0,$H{total_row}/$F{total_row})",
             )
-        for c in range(1, 11):
+            # 行口径合计：满足行数 ÷ 订单行数（按整体重算，不是各行平均）
+            ws.cell(
+                row=total_row, column=13,
+                value=f"=IF($K{total_row}=0,0,$L{total_row}/$K{total_row})",
+            )
+        for c in range(1, 14):
             cell = ws.cell(row=total_row, column=c)
             cell.font = FONT_TOTAL
             cell.alignment = ALIGN_CENTER
             cell.fill = PatternFill(start_color=COLOR_TOTAL_BG, end_color=COLOR_TOTAL_BG, fill_type="solid")
             cell.border = THIN_BORDER
-            if c in (6, 7, 8):
+            if c in (6, 7, 8, 11, 12):
                 cell.number_format = "#,##0"
-            elif c in (9, 10):
+            elif c in (9, 10, 13):
                 cell.number_format = "0.00%"
 
         # 列宽 / 冻结
@@ -2191,7 +2668,7 @@ class ReportGenerator:
         ws.column_dimensions["C"].width = 12
         ws.column_dimensions["D"].width = 16
         ws.column_dimensions["E"].width = 11
-        for c in range(6, 11):
+        for c in range(6, 14):
             ws.column_dimensions[get_column_letter(c)].width = 14
         ws.freeze_panes = "A3"
 
@@ -2207,8 +2684,9 @@ class ReportGenerator:
             "门店编码\nStore Code", "门店名称\nStore Name",
             "品牌编码\nBrand Code", "品牌名称\nBrand Name"
         ]
-        # 12 个月份列（从当前月往前推11个月，共12个月）
-        now = datetime.now()
+        # 12 个月份列（从报表基准日所在月往前推11个月，共12个月）
+        # 用 report_date 而非 datetime.now()：--base-date 补生成历史报表时列窗口也跟着走
+        now = getattr(self, "report_date", None) or datetime.now()
         months = []
         for i in range(11, -1, -1):
             year = now.year
@@ -2221,7 +2699,7 @@ class ReportGenerator:
         # 末列「配送满足率%」已按需求删除，只保留 年度合计 / 月均
         headers = fixed_headers + months + ["年度合计\nAnnual", "月均\nMonthly Avg"]
 
-        ws.append(["⑬ 配送满足率分析 Fill Rate Analysis（门店 × 品牌 × 月份交叉）　注：「-」= 该月无出库记录，非满足率 0%"])
+        ws.append(["⑬ 配送满足率分析 Fill Rate Analysis（门店 × 品牌 × 月份交叉，值为配送行数满足率%）　注：「-」= 该月无出库记录，非满足率 0%"])
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
         ws["A1"].font = FONT_TITLE
         ws["A1"].fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
@@ -2266,11 +2744,17 @@ class ReportGenerator:
                         "brand_code": "未分类 Unclassified" if key[1] == "" else key[1],
                         "brand_name": "" if key[1] == "" else (row.get("brand_name") or ""),
                         "months": {},
+                        # 年度合计按行数重算需要保留分子/分母
+                        "lines": {},
+                        "delivered": {},
                     }
                 month = row.get("month", "")
-                rate = row.get("deliv_fill_rate")
+                # 2026-11-11 起改为行口径：配送行数满足率
+                rate = row.get("delivery_line_fill_rate")
                 if month:
                     pivot[key]["months"][month] = rate
+                    pivot[key]["lines"][month] = float(row.get("order_line_count") or 0)
+                    pivot[key]["delivered"][month] = float(row.get("delivered_line_count") or 0)
 
             def _brand_order(brand: str):
                 """品牌排序：数字编码按数值升序 → 其他编码 → 未分类固定最后"""
@@ -2291,7 +2775,7 @@ class ReportGenerator:
                 ws.cell(row=current_row, column=4, value=info["brand_name"])
 
                 # 各月份值（无出库记录的月份写 "-"，与「真实 0%」区分开）
-                # 累加用「显示值」（先按 2 位小数百分比舍入），保证 12 个月相加 = 年度合计
+                # month_values 仅用于「月均」（各月满足率的算术平均）
                 month_values = []
                 non_null = 0
                 for idx, m in enumerate(months, start=5):
@@ -2306,11 +2790,14 @@ class ReportGenerator:
                         non_null += 1
                         month_values.append(round(float(val) * 100, 2) / 100)
 
-                # 年度合计（12 个月求和），按百分比显示、% 前 2 位小数，与月份列同口径
+                # 年度合计：按**行数重算**（窗口内 Σ满足行数 ÷ Σ订单行数），
+                # 不再把 12 个月的百分比直接相加（那样会得出 1159% 这种无意义值）
                 annual_col = 5 + len(months)
-                if non_null:
+                tot_lines = sum(info["lines"].get(m, 0.0) for m in months)
+                tot_deliv = sum(info["delivered"].get(m, 0.0) for m in months)
+                if tot_lines > 0:
                     ws.cell(row=current_row, column=annual_col,
-                            value=round(sum(month_values), 4)).number_format = "0.00%"
+                            value=round(tot_deliv / tot_lines, 4)).number_format = "0.00%"
                 else:
                     ws.cell(row=current_row, column=annual_col,
                             value=NO_DATA).number_format = "General"
@@ -2335,7 +2822,209 @@ class ReportGenerator:
                 current_row += 1
 
     # ============================================================
-    # Sheet 14: 每周作业监控 Weekly Operations Monitoring
+    # 特殊 Sheet: 品牌配送满足率分析 Brand Fill Rate Analysis
+    # ============================================================
+    def add_brand_fill_rate_sheet(self, data=None):
+        """
+        Sheet 14: 品牌配送满足率分析（2026-11-11 新增）
+
+        数据来源: sheet_17_brand_fill_rate.sql -> @query:brand_fill_rate
+        口径: 只按 品牌 × 月份 聚合（不拆门店），行口径
+              order_line_count / delivered_line_count / delivery_line_fill_rate
+
+        版式（按用户确认，2026-11-11 修订）:
+            第一部分：**不分品牌分块**，所有品牌在一张表里 —— 品牌为行、月份为列，
+                      单元格 = 配送行数满足率%（无出库记录的月份写 "-"）
+            第二部分：全品牌同一张折线图（X = 月份，Y = 配送行数满足率%）
+        """
+        # 页签名受 Excel 31 字符上限约束，故英文名缩写为 Brand Fill Rate；
+        # 完整名称见 A1 标题与 config.yml 的页名。
+        ws = self.wb.create_sheet("14 品牌配送满足率分析 Brand Fill Rate")
+
+        # ---------- 12 个月窗口（与 13 页同口径，跟随报表基准日）----------
+        now = getattr(self, "report_date", None) or datetime.now()
+        months = []
+        for i in range(11, -1, -1):
+            year, month = now.year, now.month - i
+            while month <= 0:
+                month += 12
+                year -= 1
+            months.append(f"{year}-{month:02d}")
+        month_set = set(months)
+
+        rows = self._extract_rows(data, "brand_fill_rate")
+
+        def _sk(v) -> str:
+            return "" if v is None else str(v).strip()
+
+        # ---------- 按品牌聚合 ----------
+        # brands: {brand_code: {name, rate:{month: 满足率}}}
+        brands: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            b = _sk(r.get("brand_code"))
+            info = brands.setdefault(
+                b, {"name": (r.get("brand_name") or "").strip(), "rate": {}}
+            )
+            m = _sk(r.get("month"))
+            if m in month_set:
+                info["rate"][m] = r.get("delivery_line_fill_rate")
+
+        def _brand_order(b: str):
+            """数字编码按数值升序 → 其他编码 → 未分类固定最后"""
+            if b == "":
+                return (2, 0, "")
+            try:
+                return (0, int(b), "")
+            except (TypeError, ValueError):
+                return (1, 0, b)
+
+        ordered = sorted(brands.keys(), key=_brand_order)
+
+        # ---------- 列位置（月份列数决定总宽）----------
+        first_month_col = 3
+        last_col = first_month_col + len(months) - 1
+
+        # ---------- 标题 ----------
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_col)
+        ws["A1"] = "⑭ 品牌配送满足率分析 Brand Fill Rate Analysis（品牌 × 月份，配送行数满足率）"
+        ws["A1"].font = FONT_TITLE
+        ws["A1"].fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
+        ws["A1"].alignment = ALIGN_CENTER
+        ws.row_dimensions[1].height = 25
+
+        # ---------- 第一部分：数据（品牌为行、月份为列，值 = 配送行数满足率%）----------
+        band = 2
+        ws.merge_cells(start_row=band, start_column=1, end_row=band, end_column=last_col)
+        c = ws.cell(row=band, column=1,
+                    value="第一部分　数据（品牌为行 · 月份为列，值为配送行数满足率%）")
+        c.font = FONT_DASH_BAND
+        c.fill = FILL_DARK_BLUE
+        c.alignment = ALIGN_CENTER
+        ws.row_dimensions[band].height = 22
+
+        # 表头：品牌编码 / 品牌名称 + 12 个月份
+        hdr_row = band + 1
+        for ci, h in ((1, "品牌编码\nBrand Code"), (2, "品牌名称\nBrand Name")):
+            cell = ws.cell(row=hdr_row, column=ci, value=h)
+            cell.font = FONT_HEADER
+            cell.alignment = ALIGN_CENTER
+            cell.fill = PatternFill(start_color=COLOR_HEADER_BG,
+                                    end_color=COLOR_HEADER_BG, fill_type="solid")
+            cell.border = THIN_BORDER
+        for i, m in enumerate(months):
+            cell = ws.cell(row=hdr_row, column=first_month_col + i, value=m)
+            cell.font = FONT_HEADER
+            cell.alignment = ALIGN_CENTER
+            cell.fill = PatternFill(start_color=COLOR_HEADER_BG,
+                                    end_color=COLOR_HEADER_BG, fill_type="solid")
+            cell.border = THIN_BORDER
+
+        # 数据行：一个品牌一行，所有品牌连续排列（不再按品牌分块）
+        row = hdr_row + 1
+        brand_rows: Dict[str, int] = {}
+        if not ordered:
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=last_col)
+            c = ws.cell(row=row, column=1, value="暂无品牌配送满足率数据")
+            c.font = FONT_DATA
+            c.alignment = ALIGN_CENTER
+            c.border = THIN_BORDER
+            row += 1
+        else:
+            for b in ordered:
+                info = brands[b]
+                ws.cell(row=row, column=1,
+                        value="未分类 Unclassified" if b == "" else b)
+                ws.cell(row=row, column=2,
+                        value="" if b == "" else info["name"])
+                for i, m in enumerate(months):
+                    rate = info["rate"].get(m)
+                    # 该月无出库记录写 "-"，与「真实 0%」区分
+                    cell = ws.cell(row=row, column=first_month_col + i,
+                                   value=NO_DATA if rate is None else rate)
+                    cell.number_format = "General" if rate is None else "0.00%"
+                for ci in range(1, last_col + 1):
+                    cc = ws.cell(row=row, column=ci)
+                    cc.font = FONT_NODATA if cc.value == NO_DATA else FONT_DATA
+                    cc.alignment = ALIGN_CENTER
+                    cc.border = THIN_BORDER
+                brand_rows[b] = row
+                row += 1
+
+        # ---------- 第二部分：全品牌折线图 ----------
+        chart_band = row + 1          # 与数据表之间空一行
+        ws.merge_cells(start_row=chart_band, start_column=1,
+                       end_row=chart_band, end_column=last_col)
+        c = ws.cell(row=chart_band, column=1,
+                    value="第二部分　图表（全品牌 配送行数满足率%，X = 月份）")
+        c.font = FONT_DASH_BAND
+        c.fill = FILL_DARK_BLUE
+        c.alignment = ALIGN_CENTER
+        ws.row_dimensions[chart_band].height = 22
+
+        if ordered:
+            chart = LineChart()
+            chart.title = "品牌配送满足率 Brand Fill Rate（配送行数满足率）"
+            chart.style = 2
+            chart.x_axis.title = "Month"
+            chart.y_axis.title = "Fill Rate"
+            chart.y_axis.numFmt = "0.00%"
+            # 图放大一些，7 条线 + 右侧图例才不挤
+            chart.height = 16
+            chart.width = 30
+            chart.legend.position = "r"
+
+            # Y 轴按数据区间缩放：满足率普遍在 90%+，从 0 起会把所有线压成一团，
+            # 这里把下界取到「数据最小值向下取整到 10%」，并固定 10% 一格。
+            rates = [float(v) for b in ordered
+                     for v in brands[b]["rate"].values() if v is not None]
+            if rates:
+                lo = math.floor(min(rates) * 10) / 10
+                chart.y_axis.scaling.min = max(0.0, min(lo, 0.9))
+                chart.y_axis.scaling.max = 1.0
+                chart.y_axis.majorUnit = 0.1
+
+            # 每条线一种线型，重叠时也能分辨
+            dash_styles = ("solid", "dash", "sysDash", "dot",
+                           "dashDot", "lgDash", "sysDot")
+
+            # 每个品牌一行 → 一条线（横向区间 = 12 个月份列）
+            for i, b in enumerate(ordered):
+                r = brand_rows[b]
+                chart.add_data(
+                    Reference(ws, min_col=first_month_col, max_col=last_col,
+                              min_row=r, max_row=r),
+                    from_rows=True, titles_from_data=False,
+                )
+                series = chart.series[-1]
+                # 系列名取「品牌名称」列，名称缺失时退回「品牌编码」列
+                name_col = 2 if brands[b]["name"] else 1
+                series.tx = SeriesLabel(
+                    strRef=StrRef(f"'{ws.title}'!${get_column_letter(name_col)}${r}")
+                )
+                series.smooth = False
+                series.marker.symbol = "circle"
+                series.marker.size = 5
+                series.graphicalProperties.line.dashStyle = dash_styles[i % len(dash_styles)]
+
+            # 类别轴 = 表头月份行（文本，用 strRef 避免部分 Excel 显示成 1/2/3）
+            cat_ref = StrRef(
+                f"'{ws.title}'!${get_column_letter(first_month_col)}${hdr_row}:"
+                f"${get_column_letter(last_col)}${hdr_row}"
+            )
+            for s in chart.series:
+                s.cat = AxDataSource(strRef=cat_ref)
+
+            ws.add_chart(chart, f"A{chart_band + 1}")
+
+        # ---------- 列宽 / 冻结 ----------
+        ws.column_dimensions["A"].width = 12
+        ws.column_dimensions["B"].width = 18
+        for ci in range(first_month_col, last_col + 1):
+            ws.column_dimensions[get_column_letter(ci)].width = 11
+        ws.freeze_panes = f"C{hdr_row + 1}"
+
+    # ============================================================
+    # Sheet 15: 每周作业监控 Weekly Operations Monitoring
     # ============================================================
     @staticmethod
     def _to_date(v) -> Optional[date]:
@@ -2738,6 +3427,8 @@ class ReportGenerator:
         self.add_delivery_variance_sheet(data_map.get("delivery_variance"))
         self.add_fill_rate_sheet(data_map.get("fill_rate"))
         self.add_fill_rate_analysis_sheet(data_map.get("fill_rate_analysis"))
+        # 品牌配送满足率分析：只按品牌 × 月份聚合，第二块为全品牌折线图
+        self.add_brand_fill_rate_sheet(data_map.get("brand_fill_rate"))
         # 周报页只在 data_map 里真有 weekly_ops 时才建：
         #   weekly.include_in_daily = false 时 main.py / gui_app.py 会跳过这条 SQL，
         #   data_map 里没有该键，日报工作簿就不再出现「每周作业监控」页。
@@ -2755,7 +3446,7 @@ class ReportGenerator:
 
         # 文件名
         date_str = (report_date or datetime.now()).strftime("%Y%m%d")
-        filename = self.config.get("filename_template", "Warehouse_Operations_Daily_{date}.xlsx").format(date=date_str)
+        filename = self.config.get("filename_template", "Logistics_Orders_Inventory_Report_{date}.xlsx").format(date=date_str)
 
         return self.save(filename)
 
@@ -2790,6 +3481,6 @@ class ReportGenerator:
         self.wb.active = 0
 
         date_str = (report_date or datetime.now()).strftime("%Y%m%d")
-        template = filename_template or "Warehouse_Operations_Weekly_{date}.xlsx"
+        template = filename_template or "Weekly_WH_Ops_Report_{date}.xlsx"
         return self.save(template.format(date=date_str))
 

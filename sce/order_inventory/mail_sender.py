@@ -3,11 +3,13 @@
 """
 import logging
 import os
+import re
 import smtplib
 from datetime import datetime
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from html import unescape as html_lib_unescape
 from typing import List, Optional
 
 from sce.mail.gmail_client import (
@@ -46,6 +48,7 @@ class MailSender:
         cc_override: Optional[List[str]] = None,
         subject_template: Optional[str] = None,
         body_override: Optional[str] = None,
+        body_is_html: bool = False,
     ) -> bool:
         """
         发送报表邮件
@@ -60,6 +63,8 @@ class MailSender:
             subject_template: 主题模板，覆盖 config 中的 subject_template。
                               日报不传（用配置里的），周报传 "[物流运营周报] {date}"
             body_override: 完全替换邮件正文（周报用），不传则用内置日报正文
+            body_is_html: body_override 是否为 HTML（日报五节数据表用）。
+                          为 True 时按 multipart/alternative 发送：纯文本回退 + HTML 正文。
 
         Returns:
             发送是否成功
@@ -90,8 +95,16 @@ class MailSender:
         msg["Subject"] = subject
 
         # 邮件正文
-        body = body_override if body_override else self._build_body(report_date, extra_body)
-        msg.attach(MIMEText(body, "plain", "utf-8"))
+        if body_override and body_is_html:
+            # HTML 正文 + 纯文本回退（老客户端 / 反垃圾策略更友好）
+            # 纯文本部分由 HTML 反推，保证两种形态内容一致（不再回落到旧中文模板）
+            alt = MIMEMultipart("alternative")
+            alt.attach(MIMEText(self._html_to_text(body_override), "plain", "utf-8"))
+            alt.attach(MIMEText(body_override, "html", "utf-8"))
+            msg.attach(alt)
+        else:
+            body = body_override if body_override else self._build_body(report_date, extra_body)
+            msg.attach(MIMEText(body, "plain", "utf-8"))
 
         # 附件
         filename = os.path.basename(attachment_path)
@@ -150,6 +163,33 @@ class MailSender:
                     return False
 
         return False
+
+    @staticmethod
+    def _html_to_text(body: str) -> str:
+        """把 HTML 正文压成可读纯文本，作为 multipart/alternative 的 text/plain 部分。
+
+        只做去标签 + 实体反转义 + 空行压缩，表格按「单元格用 | 分隔、行换行」铺平，
+        保证不支持 HTML 的客户端也能看到同样的数字。
+        """
+        text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", body)
+        text = re.sub(r"(?i)<br\s*/?>", " ", text)
+        text = re.sub(r"(?i)</t[dh]>", " | ", text)
+        text = re.sub(r"(?i)</tr>", "\n", text)
+        text = re.sub(r"(?i)</(div|p|h2|h3|table)>", "\n", text)
+        text = re.sub(r"<[^>]+>", "", text)
+        text = html_lib_unescape(text)
+        lines = [ln.rstrip() for ln in text.splitlines()]
+        out, blank = [], False
+        for ln in lines:
+            ln = ln.strip(" |").strip()
+            if not ln:
+                if not blank and out:
+                    out.append("")
+                blank = True
+                continue
+            out.append(ln)
+            blank = False
+        return "\n".join(out).strip() + "\n"
 
     def _build_body(self, report_date: str, extra_body: Optional[str] = None) -> str:
         """构建邮件正文"""

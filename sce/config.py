@@ -41,13 +41,27 @@ UNRESOLVED: Set[str] = set()
 
 _DOTENV_LOADED = False
 _DOTENV_FILES: List[str] = []
+# 与 .env 值不一致、因而被「系统环境变量优先」顶掉的同名键名。
+# 只存键名, 绝不存值 -- 供 --wms-check / 常驻调度启动自检显性告警。
+_DOTENV_CONFLICTS: Set[str] = set()
 
 
 def dotenv_candidates() -> List[Path]:
-    """本机 .env 的查找顺序 (开发: sce/ -> 项目根 -> cwd; 打包: exe 同级 -> ...)。"""
+    """本机 .env 的查找顺序 (开发: sce/ -> 项目根 -> cwd; 打包: exe 同级 -> cwd)。
+
+    打包态**不再**上探 ``base.parent``：exe 同级目录的父级通常是开发者的项目根，
+    那里的 .env 属于另一套部署（且值往往与 dist/.env 不同）。把它排进候选链会
+    先入为主地判出「凭据来源冲突」，更糟的是在 dist/.env 缺失时静默用开发口令
+    顶替，把发信失败伪装成「口令明明是对的」。
+    """
     base = _paths.app_dir(__file__)
+    seq: List[Path] = [base / ".env"]
+    if not _paths.is_frozen():
+        seq.append(base.parent / ".env")
+    seq.append(Path.cwd() / ".env")
+
     out: List[Path] = []
-    for p in (base / ".env", base.parent / ".env", Path.cwd() / ".env"):
+    for p in seq:
         try:
             rp = p.resolve()
         except OSError:
@@ -62,12 +76,25 @@ def dotenv_files() -> List[str]:
     return list(_DOTENV_FILES)
 
 
+def dotenv_conflicts() -> Set[str]:
+    """与 .env 值不一致的同名系统环境变量键名集合 (仅键名, 不含任何值)。
+
+    出现在这里意味着 .env 里的值并未生效, 当前用的是系统环境变量。典型症状:
+    .env 的口令明明是对的, 发信却报 535 / Connection unexpectedly closed。
+    """
+    return set(_DOTENV_CONFLICTS)
+
+
 def _load_dotenv() -> None:
     """把本机 .env 注入 os.environ; 只读一次, 不覆盖已存在的非空环境变量。
 
     标准库实现, 不引入 python-dotenv 依赖。支持 KEY=VALUE / export KEY=VALUE /
     单双引号 / # 注释; 值内不做 ${...} 展开。读取失败时静默跳过, 由后续
     unresolved_vars() 与常驻调度启动自检给出明确报错。
+
+    「系统环境变量优先」是既定约定, 便于运维显式覆盖; 但陈旧的残留变量会
+    悄悄顶掉 .env 里的真实凭据, 且报错只显示认证被拒, 极难定位。因此这里
+    在值不一致时登记键名 (绝不登记值), 由 dotenv_conflicts() 显性告警。
     """
     global _DOTENV_LOADED, _DOTENV_FILES
     if _DOTENV_LOADED:
@@ -98,8 +125,11 @@ def _load_dotenv() -> None:
                 val = val[1:-1]
             else:
                 val = re.split(r"\s+#", val, maxsplit=1)[0].rstrip()
-            if not os.environ.get(key):
+            existing = os.environ.get(key)
+            if not existing:
                 os.environ[key] = val
+            elif existing != val:
+                _DOTENV_CONFLICTS.add(key)
 
 
 def default_config_path() -> str:

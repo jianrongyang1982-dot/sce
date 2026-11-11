@@ -51,6 +51,14 @@ class TableHandler(ABC):
     def fetch(self, ctx: RunContext) -> list[dict[str, Any]]:
         ...
 
+    def row_alert(self, row: dict[str, Any], ctx: RunContext) -> bool:
+        """子类覆盖：返回 True 时整行浅红填充 + 深红字（业务预警，始终生效）。
+
+        典型用法：集装箱收货页「验收日期距业务日超过 5 天」的滞留行。
+        默认不预警；标红不受配色开关（enabled / highlight_rules）影响。
+        """
+        return False
+
     # ---------------------------------------------------------------- 文本
     def title(self, ctx: RunContext) -> str:
         """标题 = 英文名 中文名 · 日期（日期只出现一次）。"""
@@ -94,6 +102,7 @@ class TableHandler(ABC):
                 st.add_accent_rows(ws, f"A{first}:{st.get_column_letter(n)}{last}", self.accent)
             self._apply_formats(ws, cols, first, last)
             self._apply_highlights(ws, cols, first, last)
+            self._apply_row_alerts(ws, rows, first, n, ctx)
             if any(c.total for c in cols):
                 self._write_total(ws, cols, rows, last + 1)
                 st.apply_total(ws, last + 1, n, fmt_keys)
@@ -139,6 +148,13 @@ class TableHandler(ABC):
             letter = st.get_column_letter(idx)
             rng = f"{letter}{first}:{letter}{last}"
             (st.add_zero_gray if col.zero == "gray" else st.add_zero_warn)(ws, rng)
+
+    def _apply_row_alerts(self, ws: Worksheet, rows: Sequence[dict[str, Any]],
+                          first: int, ncols: int, ctx: RunContext) -> None:
+        """逐行判定业务预警，命中则整行标红（无条件，不受配色开关影响）。"""
+        for i, row in enumerate(rows):
+            if self.row_alert(row, ctx):
+                st.apply_alert_row(ws, first + i, ncols)
 
     @staticmethod
     def _write_total(ws: Worksheet, cols: Sequence[Column], rows: Sequence[dict[str, Any]], row: int) -> None:

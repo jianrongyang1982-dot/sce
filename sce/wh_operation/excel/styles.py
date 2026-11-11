@@ -396,6 +396,31 @@ def add_accent_rows(ws: Worksheet, cell_range: str, color: str = P.accent_row) -
     ws.conditional_formatting.add(cell_range, FormulaRule(formula=["TRUE"], fill=_fill(color)))
 
 
+# --------------------------------------------------------------------------- 业务预警行
+# 「滞留 / 超期」预警：整行浅红填充 + 深红字。
+# 与上面的条件格式不同，这里**不受 ENABLED / HIGHLIGHTS 开关影响**——预警信息必须
+# 始终可见，否则朴素档（enabled=false）下会静默丢失，运营就看不到滞留单据了。
+ALERT_BG = "FFC7CE"      # 浅红填充
+ALERT_FG = "9C0006"      # 深红文字
+
+
+def apply_alert_row(ws: Worksheet, row: int, ncols: int) -> None:
+    """整行浅红填充 + 深红字，保留既有对齐 / 数字格式 / 边框。
+
+    只改填充色与字体颜色，不触碰 alignment / number_format / border，
+    因此可以在 apply_data_rows / _apply_formats 之后安全叠加。
+    """
+    fill = PatternFill(start_color=Color(rgb=f"FF{ALERT_BG}"),
+                       end_color=Color(rgb=f"FF{ALERT_BG}"), fill_type="solid")
+    for col in range(1, ncols + 1):
+        c = ws.cell(row=row, column=col)
+        f = c.font
+        c.fill = fill
+        c.font = Font(name=f.name or FONT_NAME, size=f.size or 10,
+                      bold=f.bold, italic=f.italic,
+                      color=Color(rgb=f"FF{ALERT_FG}"))
+
+
 # --------------------------------------------------------------------------- 版面
 def autofit_columns(ws: Worksheet, min_width: float = 8, max_width: float = 40) -> None:
     """按内容估算列宽，中文按 2 字符宽计。

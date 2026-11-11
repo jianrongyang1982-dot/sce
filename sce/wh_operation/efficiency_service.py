@@ -22,9 +22,9 @@ from sce.wh_operation.settings import Settings, format_subject, load_settings
 log = logging.getLogger(__name__)
 
 # 附件名前缀默认值（可在 sce/config.yml 的 wms_daily.efficiency.file_prefix 覆盖）。
-# 2026-10-29 起由源文件名 WMST00000081 改为英文报表名，便于收件人一眼看出内容；
+# 2026-11-10 起由 "Work Efficiency Report" 改为 "WH_Efficiency_Report"（去掉空格，便于脚本处理）；
 # 旧前缀的清理规则见 sce/wh_operation/excel/excel_writer.py 的 KNOWN_PREFIXES。
-DEFAULT_PREFIX = "Work Efficiency Report"
+DEFAULT_PREFIX = "WH_Efficiency_Report"
 
 HANDLERS: list[type[EfficiencyHandler]] = [
     ReceiveEfficiencyHandler,

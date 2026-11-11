@@ -16,8 +16,9 @@ log = logging.getLogger(__name__)
 
 _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-# 建连阶段重试次数与退避基数（秒）。部分邮箱服务商对同账号短时间连续建连会限流，
-# 两次重试（5s、10s）足以覆盖绝大多数瞬时故障。
+# 仅「建连」阶段的重试次数与退避基数（秒）。部分邮箱服务商对同账号短时间
+# 连续建连会限流，两次重试（5s、10s）足以覆盖绝大多数瞬时网络故障。
+# 认证失败与投递失败都不重试：前者重试只会加速风控锁定，后者可能重复发信。
 _CONNECT_ATTEMPTS = 3
 _CONNECT_WAIT = 5
 
@@ -113,8 +114,22 @@ def _validate(cfg: MailConfig) -> None:
         raise ValueError("收件人列表为空，请检查 sce/config.yml 的 email.to")
 
 
+def _close_quietly(smtp: smtplib.SMTP | None) -> None:
+    """关掉一条可能已经半死的连接，不影响主异常。"""
+    if smtp is None:
+        return
+    try:
+        smtp.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _connect(cfg: MailConfig) -> smtplib.SMTP:
-    """建立并登录一条 SMTP 连接（不发送）。失败时由调用方重试。"""
+    """只建连 + EHLO(/STARTTLS)，**不登录**。失败时由调用方重试。
+
+    刻意把「建连」与「认证」拆成两段：网络抖动可重试；认证被拒重试只会
+    加速邮箱风控锁定，而且必须让服务端真实的 5xx 响应码暴露出来。
+    """
     if cfg.use_ssl:
         smtp = smtplib.SMTP_SSL(cfg.host, cfg.port, timeout=30)
     else:
@@ -124,14 +139,28 @@ def _connect(cfg: MailConfig) -> smtplib.SMTP:
         if not cfg.use_ssl and cfg.use_tls and smtp.has_extn("starttls"):
             smtp.starttls()
             smtp.ehlo()
-        smtp.login(cfg.username, cfg.password)
     except BaseException:
-        try:
-            smtp.close()
-        except Exception:  # noqa: BLE001
-            pass
+        _close_quietly(smtp)
         raise
     return smtp
+
+
+def _authenticate(smtp: smtplib.SMTP, cfg: MailConfig) -> None:
+    """认证一次，让服务端真实的 535 原样抛出；绝不换机制、绝不重试。
+
+    smtplib.login() 会依次尝试 CRAM-MD5 / PLAIN / LOGIN，并吞掉中间的
+    SMTPAuthenticationError、只抛 last_exception。Gmail 在第一次
+    「535 5.7.8 Username and Password not accepted」后立刻关闭连接，
+    于是第二次 AUTH 抛出 SMTPServerDisconnected，把真正的 535 覆盖掉；
+    上层便误判成可重试的瞬时网络故障（白等 5s / 10s / 3 次）。
+    这里把服务端声明的机制收敛到一种，让 535 直接落到调用方。
+    """
+    auths = (smtp.esmtp_features.get("auth") or "").split()
+    preferred = [m for m in ("CRAM-MD5", "PLAIN", "LOGIN") if m in auths]
+    if preferred:
+        # 只保留一种机制：login() 就不会在 535 之后再发第二次 AUTH。
+        smtp.esmtp_features["auth"] = preferred[0]
+    smtp.login(cfg.username, cfg.password)
 
 
 def send_mail(cfg: MailConfig, subject: str, html_body: str,
@@ -156,24 +185,15 @@ def send_mail(cfg: MailConfig, subject: str, html_body: str,
     recipients = list(cfg.to) + list(cfg.cc)
     log.info("sending mail to %s, attachments=%s", recipients, [Path(a).name for a in attachments])
 
-    # 只有「建连/登录」阶段重试：这一阶段失败一定没发出去，重试不会重复投递。
-    # 投递本身（send_message）不重试——半途失败时无法判断服务端是否已收下，重试可能发两封。
+    # 只有「建连」阶段重试：这一阶段失败一定没发出去，重试不会重复投递。
+    # 「认证」与「投递」都不重试：认证被拒重试只会加速风控锁定，投递半途
+    # 失败时无法判断服务端是否已收下、重试可能发两封。
     smtp = None
     last: Exception | None = None
     for attempt in range(1, _CONNECT_ATTEMPTS + 1):
         try:
             smtp = _connect(cfg)
             break
-        except smtplib.SMTPAuthenticationError as exc:
-            # 认证失败不重试：口令错了重试只会让风控更快锁定账号。
-            raise RuntimeError(
-                f"邮件登录被拒（{exc.smtp_code} {server_text(exc)}）。"
-                f"当前配置：{password_hint(cfg)}。"
-                "排查顺序：① .env / 环境变量里的 SMTP_PASSWORD 是否为应用专用密码/授权码"
-                "（不是登录密码，Gmail 应用密码为 16 位且不含空格）；"
-                "② 邮箱是否已开启 SMTP 服务、两步验证与应用密码是否已被撤销；"
-                "③ 若连续失败多次，邮箱服务商可能临时锁定，等 15–30 分钟再试"
-            ) from exc
         except (smtplib.SMTPException, OSError) as exc:
             last = exc
             if attempt >= _CONNECT_ATTEMPTS:
@@ -188,13 +208,37 @@ def send_mail(cfg: MailConfig, subject: str, html_body: str,
             f"邮件连接失败（已重试 {_CONNECT_ATTEMPTS} 次）：{type(last).__name__}: {last}"
         ) from last
 
+    # 认证失败一律立即终止，并把服务端真实响应码写进异常，避免再出现
+    # 「535 被显示成 Connection unexpectedly closed」这种误导性报错。
+    try:
+        _authenticate(smtp, cfg)
+    except smtplib.SMTPAuthenticationError as exc:
+        _close_quietly(smtp)
+        raise RuntimeError(
+            f"邮件登录被拒（{exc.smtp_code} {server_text(exc)}）。"
+            f"当前配置：{password_hint(cfg)}。"
+            "排查顺序：① 检查是否有同名系统环境变量覆盖了本机 .env"
+            "（--wms-check 会给出凭据来源冲突告警；.env 不覆盖已存在的环境变量）；"
+            "② .env 里的 SMTP_PASSWORD 是否为应用专用密码/授权码"
+            "（不是登录密码，Gmail 应用密码为 16 位且不含空格）；"
+            "③ 邮箱是否已开启 SMTP 服务、两步验证与应用密码是否已被撤销；"
+            "④ 若连续失败多次，邮箱服务商可能临时锁定，等 15–30 分钟再试"
+        ) from exc
+    except (smtplib.SMTPException, OSError) as exc:
+        _close_quietly(smtp)
+        raise RuntimeError(
+            f"邮件认证阶段异常（{type(exc).__name__}: {exc}）。"
+            "若服务端在 AUTH 后立即断开，通常是账号/口令被拒（Gmail 535 5.7.8）"
+            "或风控限流；同样先检查同名系统环境变量是否覆盖了 .env。认证失败不会重试。"
+        ) from exc
+
     try:
         smtp.send_message(msg, to_addrs=recipients)
     finally:
         try:
             smtp.quit()
         except Exception:  # noqa: BLE001
-            smtp.close()
+            _close_quietly(smtp)
     log.info("mail sent: %s", subject)
 
 

@@ -71,20 +71,21 @@ email:
   #        腾讯企业邮 smtp.exmail.qq.com:465 (SSL) / 阿里云 smtp.mxhichina.com:465 (SSL)
   smtp_host: "smtp.gmail.com"
   smtp_port: 465
-  smtp_user: "jianrong.yang1982@gmail.com"
+  smtp_user: "mms.warehouse.auto@gmail.com"
   smtp_password: "${SMTP_PASSWORD}"
   # 是否使用 TLS/STARTTLS
   use_tls: false
   # 是否使用 SSL（端口 465 时设为 true）
   use_ssl: true
-  from_address: "jianrong.yang1982@gmail.com"
+  from_address: "mms.warehouse.auto@gmail.com"
   # 收件人列表（按用户要求暂时不变）
   to:
     - "wmsp.manager@mumuso.ae"
   # 抄送人列表（可选）
   cc: []
   # 邮件主题模板，支持 {date} 占位符
-  subject_template: "[物流运营日报表] {date}"
+  # 日报附件名 Logistics_Orders_Inventory_Report_YYYY-MM-DD.xlsx，主题与之对齐
+  subject_template: "[Logistics & Inventory Report] {date}"
 
   # Gmail API / OAuth2 凭据（回退通道，当前 provider=smtp 不生效；保留以便随时切回）
   #   相对路径以 sce.paths.artifacts_dir() 为基准：开发 sce/output/，打包 exe 同级 output/；
@@ -104,7 +105,7 @@ email:
 # ---------- 报表配置 ----------
 report:
   # Excel 文件名模板
-  filename_template: "Warehouse_Operations_Daily_{date}.xlsx"
+  filename_template: "Logistics_Orders_Inventory_Report_{date}.xlsx"
   # 输出目录（相对统一产物目录 sce/output/）; "." = 直接落在该目录, 与日志同目录
   output_dir: "."
   # 本地文件保留天数（0 = 不清理）
@@ -253,7 +254,9 @@ sheets:
     type: inventory
     # 数据源: invcellqty + cmcell + iscemdmdb.bmgoodsowner + iscemdmdb.bmbrand
     # 说明: 实时库存快照，按品牌·存货地分组，无需日期过滤
-    #       SQL 文件含两个独立查询: inventory(库存明细，保持不变) + inventory_sku_count(按品牌去重品项数)
+    #       SQL 文件含两个独立查询: inventory(库存明细，含品牌×存货地 Sku_Count)
+    #                              + inventory_sku_count(按品牌去重品项数)
+    # 版式: 每个存货地下 3 列 = SKU数 / 数量 / 金额；末尾为合计数量、合计金额
     # 指标: Sku_Count(商品品项数), Inventory_Qty(库存数量), Inventory_Amount(库存金额，当前固定为0)
 
   - name: "10 呆滞库存 Slow-moving"
@@ -262,7 +265,9 @@ sheets:
     # 数据源: invcellqty + cmcell + bmgoodsdc + bmgoodsowner + bmbrand
     # 说明: 实时库存快照，按品牌统计各库龄段 SKU 数量
     # 库龄段: 0-30天 / 31-90天 / 91-180天 / >180天
-    # 指标: Sku_Count(商品品项数), Aging_30_Bucket, Aging_90_Bucket, Aging_180_Bucket, More_Than_Aging_Bucket
+    # 版式: 品牌编码/品牌名称 + 四档 SKU 数 + 合计 + 各档占比% + 呆滞率%
+    #       （按用户要求已去掉原「商品品项 Sku_Count」列；该值恒等于四档之和=合计）
+    # 指标: Aging_30_Bucket, Aging_90_Bucket, Aging_180_Bucket, More_Than_Aging_Bucket
     # 注意: 统计的是 SKU 数量，非库存数量；deptid 过滤 '000000'
 
   - name: "11 配送差异 Delivery Variance"
@@ -286,9 +291,11 @@ sheets:
     type: fill_rate
     table: "dwd_outbound"
     doc_types: ["9123000", "9123008"]
-    # 说明: 按门店·品牌·月份统计配送满足率
+    # 说明: 按门店·品牌·月份统计配送满足率（件数口径 + 行口径）
     # 指标: ordered(订单数量), allocated(分配数量), delivered(配送数量)
     #       alloc_fill_rate(分配满足率), deliv_fill_rate(配送满足率)
+    #       order_line_count(订单行数), delivered_line_count(配送满足行数),
+    #       delivery_line_fill_rate(配送行数满足率 = 满足行数 ÷ 订单行数)
     # 维度: Store_ID × Brand_ID × Month
 
   - name: "13 配送满足率分析 Fill Rate Analysis"
@@ -297,10 +304,20 @@ sheets:
     table: "dwd_outbound"
     doc_types: ["9123000", "9123008"]
     # 说明: 门店 × 品牌 × 月份交叉矩阵（交叉表）
-    #       基础SQL与Sheet 13相同，程序端做透视处理
-    #       行: 门店·品牌, 列: 月份, 值: 配送满足率%
+    #       基础SQL与 Sheet 12 同源，程序端做透视处理
+    #       行: 门店·品牌, 列: 月份, 值: 配送行数满足率%（行口径）
 
-  - name: "14 每周作业监控 Weekly Operations"
+  - name: "14 品牌配送满足率分析 Brand Fill Rate Analysis"
+    sql_file: "sheet_17_brand_fill_rate.sql"
+    type: brand_fill_rate
+    table: "dwd_outbound"
+    doc_types: ["9123000", "9123008"]
+    # 说明: 只按品牌 × 月份聚合（不拆门店），行口径
+    # 版式: ① 所有品牌同一张表（品牌为行 · 月份为列，值 = 满足率%，不分品牌分块）
+    #       ② 全品牌同一张折线图（X=月份，Y=配送行数满足率%）
+    # 指标: order_line_count, delivered_line_count, delivery_line_fill_rate
+
+  - name: "15 每周作业监控 Weekly Operations"
     sql_file: "sheet_15_weekly_ops.sql"
     type: weekly_ops
     table: "imimportsum/imchecksum/iminstock/omexpsum/omdeliver"
@@ -322,7 +339,7 @@ weekly:
   # 每周一 09:00 执行（上周一~周日的数据此时已齐）
   cron: "0 9 * * 1"
   # 文件名模板，{date} = 报表基准日 YYYYMMDD（不是周区间）
-  filename_template: "Warehouse_Operations_Weekly_{date}.xlsx"
+  filename_template: "Weekly_WH_Ops_Report_{date}.xlsx"
   # 输出目录，留空则沿用 report.output_dir
   output_dir: null
   # 邮件主题模板，{date} = 周区间，如 "2026-10-19 ~ 2026-10-25"
@@ -330,12 +347,12 @@ weekly:
   # 收件人 / 抄送，留空则沿用 email.to / email.cc
   to: []
   cc: []
-  # 周报文件保留天数（只清理 Warehouse_Operations_Weekly_ 开头的文件，不碰日报）
+  # 周报文件保留天数（只清理 Weekly_WH_Ops_Report / Warehouse_Operations_Weekly 开头的文件，不碰日报）
   retention_days: 30
   # 日报工作簿里是否还保留一份「每周作业监控」页
   #   false = 日报文件里不带（当前设置），周报只出现在独立的周报文件里
   #   true  = 日报文件里也带这一页（旧行为，一份文件看全）
-  # 注意：false 时日报连这条 SQL 都不执行，日报工作簿固定 14 页。
+  # 注意：false 时日报连这条 SQL 都不执行，日报工作簿固定 16 页（含周报页则 17 页）。
   include_in_daily: false
 
 # ---------- 调度配置 ----------
@@ -426,7 +443,7 @@ wms_daily:
     date_range: "LAST_N_DAYS"          # MTD | LAST_N_DAYS | CUSTOM
     last_n_days: 30
     low_rate_threshold: null
-    file_prefix: "Work Efficiency Report"
+    file_prefix: "WH_Efficiency_Report"
     mail:
       # 效率报表是滚动区间，主题用 {period}；收件人仍统一沿用顶层 email.to
       subject: "作业效率报表 {period}"

@@ -11,7 +11,11 @@
 --   Order_Qty      -> 订单数量
 --   Allocate_Qty   -> 分配数量
 --   Delivery_Qty   -> 配送数量
--- 说明: 按门店·品牌·月份汇总，计算分配满足率和配送满足率
+-- 说明: 按门店·品牌·月份汇总，计算分配满足率、配送满足率，
+--       以及按「行」口径的 订单行数 / 配送满足行数 / 配送行数满足率
+--   - 件数口径: alloc_fill_rate = 分配数量 ÷ 订单数量, deliv_fill_rate = 配送数量 ÷ 订单数量
+--   - 行口径  : delivery_line_fill_rate = 满足行数 ÷ 订单行数
+--               满足行 = Delivery_Qty >= Order_Qty 的明细行（整行足量配送）
 -- 排除品类（非售卖物料类，不计入满足率）:
 --   Category_No 为 3 位品类编码，直接排除以下 6 类：
 --     103 = Product Accessories（门店用品/收银纸/陈列，件数最大）
@@ -40,7 +44,12 @@ SELECT
     -- 满足率保留 4 位小数：Excel 按 0.00% 格式显示即为 2 位小数百分比
     -- （若只保留 2 位，0.9992 会被 ROUND 成 1.00，显示成 100.00% 失真）
     ROUND(SUM(Allocate_Qty) / SUM(Order_Qty), 4) AS alloc_fill_rate,
-    ROUND(SUM(Delivery_Qty) / SUM(Order_Qty), 4) AS deliv_fill_rate
+    ROUND(SUM(Delivery_Qty) / SUM(Order_Qty), 4) AS deliv_fill_rate,
+    -- 行口径（2026-11-11 新增）：订单行数 / 配送满足行数 / 配送行数满足率
+    COUNT(*) AS order_line_count,
+    SUM(CASE WHEN T1.Delivery_Qty >= T1.Order_Qty THEN 1 ELSE 0 END) AS delivered_line_count,
+    ROUND(SUM(CASE WHEN T1.Delivery_Qty >= T1.Order_Qty THEN 1 ELSE 0 END) / COUNT(*), 4)
+        AS delivery_line_fill_rate
 FROM iscewmsdb.dwd_outbound T1
 WHERE Document_Type IN ('9123000', '9123008')
   AND T1.Category_No NOT IN ('201', '202', '103', '118', '120', '507')
