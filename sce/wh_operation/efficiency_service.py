@@ -1,4 +1,4 @@
-"""第二封邮件：作业效率报表（Receive / Putaway / Pick / Replenishment）。"""
+"""第二封邮件：作业效率报表（Receive / Putaway / Pick / Replenishment / Return / Scan + Delivery）。"""
 from __future__ import annotations
 
 import logging
@@ -14,7 +14,12 @@ from sce.wh_operation.efficiency.pick_efficiency_handler import PickEfficiencyHa
 from sce.wh_operation.efficiency.putaway_efficiency_handler import PutawayEfficiencyHandler
 from sce.wh_operation.efficiency.receive_efficiency_handler import ReceiveEfficiencyHandler
 from sce.wh_operation.efficiency.replenishment_efficiency_handler import ReplenishmentEfficiencyHandler
+from sce.wh_operation.efficiency.return_putaway_efficiency_handler import ReturnPutawayEfficiencyHandler
+from sce.wh_operation.efficiency.return_receive_efficiency_handler import ReturnReceiveEfficiencyHandler
+from sce.wh_operation.efficiency.scan_efficiency_handler import ScanEfficiencyHandler
 from sce.wh_operation.excel import styles as st
+from sce.wh_operation.excel.base_handler import TableHandler
+from sce.wh_operation.excel.delivery_data_handler import DeliveryDataHandler
 from sce.wh_operation.excel.excel_writer import save_workbook
 from sce.wh_operation.mail.mailer import build_html, send_mail
 from sce.wh_operation.settings import Settings, format_subject, load_settings
@@ -26,11 +31,20 @@ log = logging.getLogger(__name__)
 # 旧前缀的清理规则见 sce/wh_operation/excel/excel_writer.py 的 KNOWN_PREFIXES。
 DEFAULT_PREFIX = "WH_Efficiency_Report"
 
+# 「货主 × 日期」聚合页（EfficiencyHandler）：列结构与渲染完全一致，仅数据源不同
 HANDLERS: list[type[EfficiencyHandler]] = [
     ReceiveEfficiencyHandler,
     PutawayEfficiencyHandler,
     PickEfficiencyHandler,
     ReplenishmentEfficiencyHandler,
+    ReturnReceiveEfficiencyHandler,     # 退货收货（umchecksum）
+    ReturnPutawayEfficiencyHandler,     # 退货上架（uminstock）
+    ScanEfficiencyHandler,              # 扫描打包（omscanpack）
+]
+
+# 明细类页（TableHandler）：标题 → 口径说明 → 表头 → 数据 → 合计，追加在同一工作簿末尾
+TABLE_HANDLERS: list[type[TableHandler]] = [
+    DeliveryDataHandler,                # 配送数据（派车单 × 车牌）
 ]
 
 
@@ -99,6 +113,20 @@ def run_efficiency_report(settings: Settings | None = None, dry_run: bool = Fals
         handler.build(wb, rows, ctx, start, end)
         summary[handler.sheet_name] = len(rows)
         log.info("efficiency sheet built: %s rows=%d", handler.sheet_name, len(rows))
+
+    # 明细类页（TableHandler）：追加在聚合页之后，共用同一工作簿与同一统计区间
+    for tcls in TABLE_HANDLERS:
+        thandler = tcls(start, end)
+        try:
+            trows = sample.get(thandler.key, []) if dry_run else thandler.fetch(ctx)
+        except Exception as exc:
+            log.exception("fetch failed: %s", thandler.key)
+            notes.append(f"{thandler.sheet_name_en or thandler.sheet_name}：取数失败（{exc.__class__.__name__}）")
+            continue
+        thandler.build(wb, trows, ctx)
+        name = thandler.sheet_name_en or thandler.sheet_name
+        summary[name] = len(trows)
+        log.info("detail sheet built: %s rows=%d", name, len(trows))
 
     if not wb.sheetnames:
         raise RuntimeError("效率报表所有 Sheet 均未生成，终止本次任务")

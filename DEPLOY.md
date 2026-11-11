@@ -14,13 +14,13 @@
 | 任务类别   | 数量     | 说明                                  |
 | ------ | ------ | ----------------------------------- |
 | 数据同步服务 | 13     | 从 WMS / OceanBase 抽取数据，写入 `dwd_*` 表 |
-| 报表任务   | 4      | 日报、独立周报、6 页明细日报、4 页效率报表             |
+| 报表任务   | 4      | 日报、独立周报、6 页明细日报、8 页效率报表             |
 | 调度条目合计 | **17** | 定义在 `sce/run.py::SCHEDULE_CONFIG`   |
 
 两个报表子系统并存、互不改动工作簿：
 
 - `sce/order_inventory/` — 日报（当前 16 页）+ 独立周报（15 个 SQL）
-- `sce/wh_operation/` — 6 页明细日报 + 4 页效率报表（10 个 SQL，两封独立邮件 / 两个独立附件）
+- `sce/wh_operation/` — 6 页明细日报 + 8 页效率报表（14 个 SQL，两封独立邮件 / 两个独立附件）
 
 > **命名说明**：`order_inventory` 在项目里习称「17 页日报」，因为 `config.yml::sheets` 配了 17 项；  
 > 但当前 `weekly.include_in_daily: false`，周报页不进日报工作簿，`generate_full_report()` 实际生成  
@@ -92,7 +92,7 @@ D:\WestlakeGroup\code\Project\
 │   ├── report_jobs.py          # 报表任务桥接层
 │   ├── services\               # 13 个同步服务模块（在 dbsync\ 下，另有 __init__.py）
 │   ├── order_inventory\        # 日报（当前 16 页）/ 周报（sql\ 15 个）
-│   ├── wh_operation\           # 6+4 页明细 / 效率（sql\ 10 个）
+│   ├── wh_operation\           # 6+8 页明细 / 效率（sql\ 14 个）
 │   └── output\                 # ★ 唯一产物目录（日志 + 全部 xlsx）
 └── dist\                       # 打包产物（当前为旧构建，见第 11 节）
 ```
@@ -120,7 +120,7 @@ D:\WestlakeGroup\code\Project\
 | `report` / `sheets` / `weekly` | 日报 / 周报配置（`sheets` 共 15 项）                            |
 | `schedule`                     | 历史参考，实际调度以 `sce/run.py` 为准                            |
 | `logging`                      | 唯一日志配置（级别、格式、轮转；主日志与 `sql_error.log` 共用同一组轮转参数）       |
-| `wms_daily`                    | 6+4 页子系统专有参数（含 `efficiency` 子段）                       |
+| `wms_daily`                    | 6+8 页子系统专有参数（含 `efficiency` 子段）                       |
 
 `wms_daily.efficiency` 的统计区间（2026-11-04 起改为「滚动一个月、含当天」）：
 
@@ -129,7 +129,7 @@ D:\WestlakeGroup\code\Project\
 | `date_range`  | `"LAST_N_DAYS"` | 滚动 N 天，不再按自然月月初 |
 | `last_n_days` | `30`            | 含首尾共 30 天       |
 
-`sce/wh_operation/efficiency_service.py::resolve_period()` 返回 `biz_date - (N-1) ~ biz_date`，例如业务日 `2026-11-04` → `2026-10-06 ~ 2026-11-04`，**含当天**。4 张效率页 SQL 均为 `date(...) >= :startDate AND date(...) <= :endDate`（含边界），工作簿标题与邮件主题 `{period}` 都显示该区间。改回月初至今把 `date_range` 设为 `MTD`（此时 `last_n_days` 不生效）；`CUSTOM` 尚未配置固定起止日，会告警并回退 MTD。
+`sce/wh_operation/efficiency_service.py::resolve_period()` 返回 `biz_date - (N-1) ~ biz_date`，例如业务日 `2026-11-04` → `2026-10-06 ~ 2026-11-04`，**含当天**。8 张效率页 SQL 均为 `date(...) >= :startDate AND date(...) <= :endDate`（含边界），工作簿标题与邮件主题 `{period}` 都显示该区间。改回月初至今把 `date_range` 设为 `MTD`（此时 `last_n_days` 不生效）；`CUSTOM` 尚未配置固定起止日，会告警并回退 MTD。
 
 ### 4.2 凭据与安全
 
@@ -170,7 +170,7 @@ cd dist && main.exe --wms-check
 
 - `--wms-check` 的「邮件服务登录」会真实登录，能直接验出应用密码是否正确 / 已被撤销。
 - `python -m sce.order_inventory.main --test-email` 在 smtp 通道下只建连、不登录，只能证明端口可达。
-- 两套发送器（15 页日报/周报、6+4 页 WMS 明细/效率报表）共用同一段 `email`，通道自动分派。
+- 两套发送器（15 页日报/周报、6+8 页 WMS 明细/效率报表）共用同一段 `email`，通道自动分派。
 - `465 + use_ssl: true` 与 `587 + use_tls: true` 二选一，不要同时开启。
 
 #### 4.2.2 回退通道：Gmail API + OAuth2（当前未启用）
@@ -228,7 +228,7 @@ pip install -r requirements.txt
 | `daily`（日报，当前 16 页）     | 每日  | 20:00  |
 | `weekly`（独立周报）          | 每周一 | 09:00  |
 | `wms_daily`（6 页明细）      | 每日  | 21:00  |
-| `wms_efficiency`（4 页效率） | 每日  | 21:00  |
+| `wms_efficiency`（8 页效率） | 每日  | 21:00  |
 
 12 个间隔服务：`DWD_Outbound_Dept`、`DWD_Outbound_Whole`、`DWD_Outbound_Retail_Way`、`DWD_Outbound_Whole_Way`、`DWD_Outbound_Dept_Way`、`DWD_Return_Retail`、`DWD_Return_WholeSale`、`DWD_Return_Dept`、`DWD_Discrepancy`、`DWD_Discrepancy_Outbound`、`DWD_Inbount`、`DWD_Pick`。
 
@@ -255,7 +255,7 @@ pip install -r requirements.txt
 # 列出 13 个服务、4 个报表任务、17 条调度计划 —— 不连库、不发信
 python main.py --list
 
-# 离线出表：用样例数据生成 6 页明细 + 4 页效率，不连库、不发信
+# 离线出表：用样例数据生成 6 页明细 + 8 页效率，不连库、不发信
 python main.py --wms-daily --wms-efficiency --wms-dry-run
 python -m sce.wh_operation.cli --dry-run
 ```
@@ -337,11 +337,11 @@ main.exe                 # 常驻调度
 | `python main.py --report daily`                                                | 手动生成日报（16 页）         |  是  |  是  |
 | `python main.py --report weekly`                                               | 手动生成独立周报             |  是  |  是  |
 | `python main.py --report wms_daily`                                            | 手动生成 6 页明细           |  是  |  是  |
-| `python main.py --report wms_efficiency`                                       | 手动生成 4 页效率报表         |  是  |  是  |
+| `python main.py --report wms_efficiency`                                       | 手动生成 8 页效率报表         |  是  |  是  |
 | `... --no-email`                                                               | 搭配 `--report`，只出表不发信 |  是  |  否  |
 | `python main.py --wms-check`                                                   | 只读部署预检               |  是  |  否  |
-| `python main.py --wms-daily --wms-efficiency --wms-dry-run`                    | 离线样例出表 6+4 页         |  否  |  否  |
-| `python -m sce.wh_operation.cli --dry-run`                                     | 离线样例出表 6+4 页         |  否  |  否  |
+| `python main.py --wms-daily --wms-efficiency --wms-dry-run`                    | 离线样例出表 6+8 页         |  否  |  否  |
+| `python -m sce.wh_operation.cli --dry-run`                                     | 离线样例出表 6+8 页         |  否  |  否  |
 | `python -m sce.wh_operation.cli --once --no-mail`                              | 立即跑一次，只出表            |  是  |  否  |
 | `python -m sce.wh_operation.cli --once --only efficiency`                      | 只跑效率报表（默认发信）         |  是  |  是  |
 | `python -m sce.order_inventory.main --run-now --no-email`                      | 手动出日报，不发信            |  是  |  否  |
@@ -360,7 +360,7 @@ main.exe                 # 常驻调度
 | `Logistics_Orders_Inventory_Report_*.xlsx`  | `order_inventory`      | 日报（当前 16 页，见第 1 节命名说明）                                               |
 | `Weekly_WH_Ops_Report_*.xlsx` | `order_inventory`      | 独立周报（按货主分页，1~N 页）                                                    |
 | `Daily_WH_Ops_Report-*.xlsx`                      | `wh_operation`         | 6 页明细日报                                                              |
-| `WH_Efficiency_Report-*.xlsx`      | `wh_operation`         | 4 页效率报表                                                              |
+| `WH_Efficiency_Report-*.xlsx`      | `wh_operation`         | 8 页效率报表                                                              |
 
 ### 8.2 日志
 
@@ -368,7 +368,7 @@ main.exe                 # 常驻调度
 - 时间戳按业务时区 `Asia/Muscat` 输出。
 - `setup_logging()` **幂等**：重复调用不会叠加 handler，也不会产生重复日志行。root logger 装文件 + 控制台两个 handler；`sce.file` 为 file-only logger（`propagate=False`），供 `engine.write_log()` 保持「只写文件、不打印」；`sce.sql_error` 是 SQL 错误专用 file-only logger，指向 `sql_error.log` 的独立 `RotatingFileHandler`，两者互不干扰。
 - 不再生成 `sce/logs/sce_*.log`、`db_sync_*.log` 或 `wh_operation/logs/wms_daily.log`。
-- **效率报表 SQL 审计日志**：执行 `python main.py --report wms_efficiency` 时，4 张页各自把「参数插值后的完整 SQL」写进主日志 `report.log`，走 `sce.file` file-only logger，不刷控制台。日志块以 `[SQL] BEGIN <sql文件名> params={...}` 开始、`[SQL] END-SQL` 结束，随后一行 `[SQL] DONE ... rows=N elapsed=Xs`。SQL 由 `pymysql.Cursor.mogrify()` 把 `:startDate` / `:endDate` 换成日期字面量，`DATE_FORMAT('%Y-%m-%d')` 的 `%` 也已正确还原，可整段复制到 MySQL 客户端复现。
+- **效率报表 SQL 审计日志**：执行 `python main.py --report wms_efficiency` 时，8 张页各自把「参数插值后的完整 SQL」写进主日志 `report.log`，走 `sce.file` file-only logger，不刷控制台。日志块以 `[SQL] BEGIN <sql文件名> params={...}` 开始、`[SQL] END-SQL` 结束，随后一行 `[SQL] DONE ... rows=N elapsed=Xs`。SQL 由 `pymysql.Cursor.mogrify()` 把 `:startDate` / `:endDate` 换成日期字面量，`DATE_FORMAT('%Y-%m-%d')` 的 `%` 也已正确还原，可整段复制到 MySQL 客户端复现。
 - 该行为由 `sce/wh_operation/dao/base.py::query(..., log_sql=True)` 显式开启，目前只有 4 个效率 handler 使用；明细日报、部署预检、`--dry-run` 默认不记录。若要把明细日报也纳入审计，在对应 `dao/*_dao.py` 的 `query()` 调用加 `log_sql=True` 即可。
 - **SQL 错误日志（独立文件，与 `log_sql` 开关无关）**：只要 `cur.execute()` 抛错（1054 列不存在、1064 语法错、权限/超时等），都会把「参数插值后的完整 SQL + 真实报错」写进 **独立的 `sce/output/sql_error.log`**（`ERROR` 级别、file-only，不刷控制台、不回流 `report.log`；`report.log` 不再出现 `[SQL-ERROR]`）。日志块以 `[SQL-ERROR] BEGIN label=<来源> params={...} error=<异常类型: 报错文本>` 开始、中间是完整 SQL、`[SQL-ERROR] END-SQL label=<来源>` 结束，可整段复制到 MySQL 客户端复现。`error_label` 由调用方标注：报表 SQL 用 `.sql` 文件名，预检用 `preflight.table.<表>` / `preflight.freshness.<表>.<列>` / `preflight.timezone`；未标注时为 `ad-hoc`。文件名固定，不新增配置项；成功 SQL 审计仍写 `report.log` 且只有效率报表开启，失败 SQL 全量写 `sql_error.log`。
 
@@ -428,6 +428,30 @@ main.exe                 # 常驻调度
 - ① 集装箱跟踪页：`row = 4` 起渲染明细、冻结 `C4`；⑪ 配送差异页：整页英文说明在行 3，三套自 `row_offset = 3` 起纵向排列，冻结 `B4`。
 - 改副标题文案只改各 `add_*_sheet()` 的 `subtitle` / `subtitle_en` 字符串，不涉及取数逻辑。
 
+### 8.6 效率报表 8 页清单（`wh_operation` 第二封邮件）
+
+附件 `WH_Efficiency_Report-YYYYMMDD.xlsx`（旧前缀 `Work Efficiency Report`，`excel_writer.KNOWN_PREFIXES` 仍纳入清理）。前 7 页为「货主 × 日期」聚合页，第 8 页为明细表；统计区间统一由 `wms_daily.efficiency.date_range` 决定。
+
+| # | Sheet | 中文 | SQL | 数据源 / 口径 |
+| --- | --- | --- | --- | --- |
+| 1 | Receive Efficiency | 收货效率 | `receive_efficiency.sql` | `imchecksumitem` 入库验收，按 `editdate` |
+| 2 | Putaway Efficiency | 上架效率 | `putaway_efficiency.sql` | `iminstockitem` 入库上架（flag=13），按 `operatedate` |
+| 3 | Pick Efficiency | 拣货效率 | `pick_efficiency.sql` | 拣货作业（列序与其它页不同，`Pick_Line` 在第 3 列） |
+| 4 | Replenishment Efficiency | 补货效率 | `replenishment_efficiency.sql` | 补货作业（**无标题行**，表头在第 1 行） |
+| 5 | Return Receive Efficiency | 退货收货效率 | `return_receive_efficiency.sql` | `umchecksumitem` **退货**验收，sheettype 9112000/9112001/9112003 |
+| 6 | Return Putaway Efficiency | 退货上架效率 | `return_putaway_efficiency.sql` | `uminstockitem` **退货**上架（flag=13），单号 `untreadsumno` |
+| 7 | Scan Efficiency | 扫描打包效率 | `scan_efficiency.sql` | `omscanpackitem` 扫描打包，按 `operatedate` |
+| 8 | Delivery Data | 配送数据 | `delivery_data.sql` | `omdispatch` + `omloadlpn` + `omloadlpnitem`；一行 = 派车单 × 车牌，箱数 = 装载 LPN 条数，`flag 0 = dispatched / 100 = loaded` |
+
+实现要点：
+
+- 第 1~7 页复用 `efficiency.base.EfficiencyHandler`（`ALIASES` 把 SQL 别名映射到 `brand/date/line/qty/minutes/hours` + 4 个速率），新增页只需声明 `key / sheet_name / sheet_name_cn / ALIASES / columns / fetch`。
+- 第 8 页走 `excel.base_handler.TableHandler`（标题 → 口径说明 → 表头 → 数据 → 合计），`DeliveryDataHandler.__init__(start, end)` 接收统计区间；因 `TableHandler` 的合计行只累加 `int / float`，`fetch()` 内把 SQL 返回的 `Decimal` 箱数转成 `int`，否则合计列会静默为空。
+- 注册入口：`efficiency_service.py` 的 `HANDLERS`（聚合页）与 `TABLE_HANDLERS`（明细页），两者共用同一 `Workbook` 与同一 `start/end`；`TABLE_HANDLERS` 在聚合页之后渲染，故 Delivery Data 固定为第 8 页。
+- 新增 SQL 放在 `sce/wh_operation/sql/`，随 `--add-data sce;sce` 打进 exe，**无需改 `build_exe.py` 或 `dist/sql/`**（后者只放 `order_inventory` 的 SQL）。
+- `delivery_data.sql` 的 `Store_Name` 用 `MAX()` 包一层、`ORDER BY` 走 SELECT 别名（`Plan_Date, Car_No`），以兼容 `ONLY_FULL_GROUP_BY`。
+- 排障：单页取数失败只跳过该页并记 `notes`，工作簿仍会保存为 N-1 页 —— 核对日志 `workbook saved ... (N sheets)` 应为 **8 sheets**。
+
 ---
 
 ## 9. 故障排查
@@ -451,7 +475,7 @@ main.exe                 # 常驻调度
 | 产物散落到多个目录                                                               | 检查 `sce/config.yml` 的四个产物配置项是否被改成相对各自包目录的形式；应统一相对 `artifacts_dir()`。                                                                                                                                                                                                                                                                                                                                                                                         |
 | 预检第 7 项出现 `OperationalError: (1054, "Unknown column 'operatedate'")`    | **预期输出，不是故障**。`preflight.py::FRESHNESS_COLUMNS` 刻意保留了源项目 `dd` 迁入的两条错列 `imimportsum.operatedate` / `umuntreadsum.operatedate`，生产库这两张「单据主表」只有 `sheetdate`(date) 与 `checkdate`(timestamp)；`operatedate` 属于作业明细表 `iminstockitem` / `iminstock` / `imchecksum`。看同表 `sheetdate` / `checkdate` 两行即为真实新鲜度，报表 SQL 用的是 `iminstockitem.operatedate`，不受影响。这两条 1054 还会以 `[SQL-ERROR] label=preflight.freshness.*` 落到独立的 `sce/output/sql_error.log`，是刻意保留的**预期日志**，不是新增故障。 |
 | 日报报 `ProgrammingError: (1064, ... near 'then 'initial' ...' at line 3)` | `container_receiving.sql` 顶部两列状态转换漏写 `WHEN`：OceanBase(MySQL 模式) 只支持 `CASE WHEN <条件> THEN ... ELSE ... END`，`Case 列=0 then ...` 非法。已修正为 `CASE WHEN Receiving_Status = 0 THEN 'initial' ...`，并把两列值由数字 `0/100` 变为 `initial` / `finish`。                                                                                                                                                                                                                         |
-| 日志出现 `fetch failed: <页>` 但任务仍显示「执行成功」                                   | **`report_service` 对单页取数失败只记日志并跳过该页，不中止任务**——报表会以 N-1 页照常保存并发信（曾发生 5 页日报误发）。务必核对日志 `workbook saved ... (N sheets)` 的页数；明细日报应为 **6 sheets**，效率报表 4 sheets。                                                                                                                                                                                                                                                                                                    |
+| 日志出现 `fetch failed: <页>` 但任务仍显示「执行成功」                                   | **`report_service` 对单页取数失败只记日志并跳过该页，不中止任务**——报表会以 N-1 页照常保存并发信（曾发生 5 页日报误发）。务必核对日志 `workbook saved ... (N sheets)` 的页数；明细日报应为 **6 sheets**，效率报表 **8 sheets**。                                                                                                                                                                                                                                                                                                    |
 
 排障入口：`sce/output/report.log`（运行记录、INFO/WARNING 与效率报表成功 SQL 审计）+ `sce/output/sql_error.log`（SQL 执行失败的完整 SQL 与真实报错，ERROR 级别）。
 

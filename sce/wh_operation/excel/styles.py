@@ -61,6 +61,7 @@ SHEET_TAB_COLORS: dict[str, str] = {
     "po_no_picking_location": "A6431F",
     "inv_item_not_in_pick_loc": "8E3B5E",
     "efficiency": "2F5597",
+    "delivery_data": "C55A11",
 }
 
 # --------------------------------------------------------------------------- 全局开关

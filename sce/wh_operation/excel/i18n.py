@@ -86,6 +86,15 @@ EN_BY_KEY: dict[str, str] = {
     "InvItem_Name": "Stock Item Name",
     "Pick_Item_No": "Pick Item No",
     "Pick_Item_Name": "Pick Item Name",
+    # 配送数据（效率报表第 8 页）
+    "Dispatch_No": "Dispatch No",
+    "Car_No": "Car No",
+    "Car_Name": "Car Name",
+    "Driver_No": "Driver No",
+    "Driver_Name": "Driver Name",
+    "Plan_Date": "Plan Date",
+    "Dispatch_Status": "Status",
+    "Box_Count": "Box Count",
 }
 
 # 效率报表的列（key → 中文），header 本身已是英文
