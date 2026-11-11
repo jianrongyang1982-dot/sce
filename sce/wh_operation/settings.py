@@ -106,6 +106,9 @@ class EfficiencyConfig:
     last_n_days: int = 28
     low_rate_threshold: float | None = None
     file_prefix: str = "WH_Efficiency_Report"
+    # 配送数据（Delivery Data）页独立窗口：固定最近 N 天（含当天），
+    # 不跟随 date_range —— 派车数据只需看最近一个月的执行情况。
+    delivery_days: int = 30
     mail: MailConfig | None = None
 
 
@@ -214,6 +217,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
             last_n_days=int(eff.get("last_n_days", 28)),
             low_rate_threshold=eff.get("low_rate_threshold"),
             file_prefix=eff.get("file_prefix") or "WH_Efficiency_Report",
+            delivery_days=int(eff.get("delivery_days") or 30),
             mail=eff_mail,
         ),
     )

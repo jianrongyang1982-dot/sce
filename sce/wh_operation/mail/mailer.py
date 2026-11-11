@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import smtplib
 import time
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate
+from html import unescape as _unescape
 from pathlib import Path
 from typing import Sequence
 
@@ -15,6 +17,33 @@ from sce.wh_operation.settings import MailConfig
 log = logging.getLogger(__name__)
 
 _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def html_to_text(body: str) -> str:
+    """把 HTML 正文压成可读纯文本，作为 multipart/alternative 的 text/plain 部分。
+
+    只做去标签 + 实体反转义 + 空行压缩；表格按「单元格用 | 分隔、行换行」铺平，
+    保证不支持 HTML 的客户端（或纯文本预览）也能看到同样的数字。
+    """
+    text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", body)
+    text = re.sub(r"(?i)<br\s*/?>", " ", text)
+    text = re.sub(r"(?i)</t[dh]>", " | ", text)
+    text = re.sub(r"(?i)</tr>", "\n", text)
+    text = re.sub(r"(?i)</(div|p|h2|h3|table)>", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = _unescape(text)
+    out: list[str] = []
+    blank = False
+    for raw in text.splitlines():
+        line = raw.strip(" |").strip()
+        if not line:
+            if not blank and out:
+                out.append("")
+            blank = True
+            continue
+        out.append(line)
+        blank = False
+    return "\n".join(out).strip() + "\n"
 
 # 仅「建连」阶段的重试次数与退避基数（秒）。部分邮箱服务商对同账号短时间
 # 连续建连会限流，两次重试（5s、10s）足以覆盖绝大多数瞬时网络故障。
@@ -32,7 +61,9 @@ def build_message(cfg: MailConfig, subject: str, html_body: str,
     if cfg.cc:
         msg["Cc"] = ", ".join(cfg.cc)
     msg["Date"] = formatdate(localtime=True)
-    msg.set_content("请使用支持 HTML 的邮件客户端查看本报表。")
+    # 正文为数据表时，纯文本部分从 HTML 反推，避免纯文本客户端只看到一句提示。
+    msg.set_content(html_to_text(html_body) if "<" in html_body
+                    else "请使用支持 HTML 的邮件客户端查看本报表。")
     msg.add_alternative(html_body, subtype="html")
 
     for path in attachments:

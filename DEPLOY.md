@@ -430,7 +430,7 @@ main.exe                 # 常驻调度
 
 ### 8.6 效率报表 8 页清单（`wh_operation` 第二封邮件）
 
-附件 `WH_Efficiency_Report-YYYYMMDD.xlsx`（旧前缀 `Work Efficiency Report`，`excel_writer.KNOWN_PREFIXES` 仍纳入清理）。前 7 页为「货主 × 日期」聚合页，第 8 页为明细表；统计区间统一由 `wms_daily.efficiency.date_range` 决定。
+附件 `WH_Efficiency_Report-YYYYMMDD.xlsx`（旧前缀 `Work Efficiency Report`，`excel_writer.KNOWN_PREFIXES` 仍纳入清理）。前 7 页为「货主 × 日期」聚合页，第 8 页为明细表；**第 1~7 页**的统计区间由 `wms_daily.efficiency.date_range` 决定，**第 8 页（Delivery Data）独立**，固定取最近 `wms_daily.efficiency.delivery_days` 天（默认 30，含当天）。
 
 | # | Sheet | 中文 | SQL | 数据源 / 口径 |
 | --- | --- | --- | --- | --- |
@@ -447,10 +447,33 @@ main.exe                 # 常驻调度
 
 - 第 1~7 页复用 `efficiency.base.EfficiencyHandler`（`ALIASES` 把 SQL 别名映射到 `brand/date/line/qty/minutes/hours` + 4 个速率），新增页只需声明 `key / sheet_name / sheet_name_cn / ALIASES / columns / fetch`。
 - 第 8 页走 `excel.base_handler.TableHandler`（标题 → 口径说明 → 表头 → 数据 → 合计），`DeliveryDataHandler.__init__(start, end)` 接收统计区间；因 `TableHandler` 的合计行只累加 `int / float`，`fetch()` 内把 SQL 返回的 `Decimal` 箱数转成 `int`，否则合计列会静默为空。
-- 注册入口：`efficiency_service.py` 的 `HANDLERS`（聚合页）与 `TABLE_HANDLERS`（明细页），两者共用同一 `Workbook` 与同一 `start/end`；`TABLE_HANDLERS` 在聚合页之后渲染，故 Delivery Data 固定为第 8 页。
+- 注册入口：`efficiency_service.py` 的 `HANDLERS`（聚合页）与 `TABLE_HANDLERS`（明细页），两者共用同一 `Workbook`；`TABLE_HANDLERS` 在聚合页之后渲染，故 Delivery Data 固定为第 8 页。
+- **两个统计窗口**：`resolve_period()` 管第 1~7 页（`date_range`），`resolve_delivery_period()` 管第 8 页（`delivery_days`，默认 30 天，`biz_date-29 ~ biz_date`）。配送页不跟随 `date_range`——把效率页改成 MTD 也不会缩短配送窗口。
 - 新增 SQL 放在 `sce/wh_operation/sql/`，随 `--add-data sce;sce` 打进 exe，**无需改 `build_exe.py` 或 `dist/sql/`**（后者只放 `order_inventory` 的 SQL）。
 - `delivery_data.sql` 的 `Store_Name` 用 `MAX()` 包一层、`ORDER BY` 走 SELECT 别名（`Plan_Date, Car_No`），以兼容 `ONLY_FULL_GROUP_BY`。
 - 排障：单页取数失败只跳过该页并记 `notes`，工作簿仍会保存为 N-1 页 —— 核对日志 `workbook saved ... (N sheets)` 应为 **8 sheets**。
+
+### 8.7 效率报表邮件（`WH_Efficiency_Report`）
+
+主题：`[WH Efficiency Report] {date}`（`wms_daily.efficiency.mail.subject`，留空则用代码默认值）。
+
+正文由 `sce/wh_operation/mail/efficiency_body.py::build_efficiency_mail_body()` 生成，**英文四节 + 每节内嵌「今日」小表**，收件人不打开附件即可看到当天数字：
+
+| 节 | 小节 | 取数页 | 正文列 |
+| --- | --- | --- | --- |
+| 1. Daily Receiving & Putaway Data | 1.1 Receive / 1.2 Putaway | 同名列 | Brand / Operators / Lines / Qty / Work Minutes / Work Hours / Rows/Hour / Pcs/Hour |
+| 2. Daily Picking & Replenishment Data & Scan Data | 2.1 Pick / 2.2 Replenishment / 2.3 Scan | 同名列 | 同上 |
+| 3. Store Returns & Putaway Data | 3.1 Return Receive / 3.2 Return Putaway | 同名列 | 同上 |
+| 4. Daily Delivery Performance Data | 4.1 Delivery Data | 同名列 | Dispatch No / Car No / Store / Plan Date / Status / Box Count |
+
+口径要点：
+
+- 第 1~3 节只取**业务日当天**的行（`date == biz_date`），按品牌排序，末行 `Total` 的速率按「总量 ÷ 总工时」重算而非各行相加；工时为 0 时速率显示 `-`（不显示 `0.00`，避免误读为零效率）。
+- 第 4 节只列**当天**派车单，但页脚会注明该页本身是最近 N 天窗口（`delivery_days`）。
+- 当日无数据时输出单行占位 `No data recorded today`，不出现空表头。
+- 正文数字与附件同源（`body_rows` 就是写 Excel 的同一批行），不重新查库。
+- 纯文本部分由 `mailer.html_to_text()` 从 HTML 反推（单元格 ` | ` 分隔、行换行），纯文本客户端也能看到全部数字。
+- 单页取数失败时该节显示占位，缺页原因只写日志（`效率报表有 N 项未生成`），不再进正文。
 
 ---
 

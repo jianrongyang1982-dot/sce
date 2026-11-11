@@ -455,8 +455,10 @@ wms_daily:
     last_n_days: 30
     low_rate_threshold: null
     file_prefix: "WH_Efficiency_Report"
+    # 配送数据（Delivery Data）页独立窗口：固定最近 N 天（含当天），不跟随 date_range
+    delivery_days: 30
     mail:
       # 效率报表是滚动区间，主题用 {period}；收件人仍统一沿用顶层 email.to
-      subject: "作业效率报表 {period}"
+      subject: "[WH Efficiency Report] {date}"
       to: []
       cc: []

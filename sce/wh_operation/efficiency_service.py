@@ -21,7 +21,8 @@ from sce.wh_operation.excel import styles as st
 from sce.wh_operation.excel.base_handler import TableHandler
 from sce.wh_operation.excel.delivery_data_handler import DeliveryDataHandler
 from sce.wh_operation.excel.excel_writer import save_workbook
-from sce.wh_operation.mail.mailer import build_html, send_mail
+from sce.wh_operation.mail.efficiency_body import build_efficiency_mail_body
+from sce.wh_operation.mail.mailer import send_mail
 from sce.wh_operation.settings import Settings, format_subject, load_settings
 
 log = logging.getLogger(__name__)
@@ -58,9 +59,12 @@ def resolve_period(settings: Settings, ctx: RunContext) -> tuple[date, date]:
     - ``LAST_N_DAYS`` biz_date - (N-1) ~ biz_date，含首尾共 N 天
     - ``CUSTOM``     尚未配置起止日期，告警后回退 MTD
 
-    所有分支的 end 都是 ``ctx.biz_date``；4 张效率页 SQL 均为
+    所有分支的 end 都是 ``ctx.biz_date``；效率页 SQL 均为
     ``date(...) >= :startDate AND date(...) <= :endDate``（含边界），
     所以当天数据一定会被统计进去。
+
+    注意：**配送数据（Delivery Data）页不跟随本区间**，它固定取最近
+    ``efficiency.delivery_days`` 天（默认 30，见 :func:`resolve_delivery_period`）。
     """
     mode = settings.efficiency.date_range.upper()
     if mode == "LAST_N_DAYS":
@@ -68,6 +72,17 @@ def resolve_period(settings: Settings, ctx: RunContext) -> tuple[date, date]:
     if mode == "CUSTOM":
         log.warning("date_range=CUSTOM 未配置起止日期，回退为 MTD")
     return ctx.biz_date.replace(day=1), ctx.biz_date
+
+
+def resolve_delivery_period(settings: Settings, ctx: RunContext) -> tuple[date, date]:
+    """配送数据页的统计区间：**固定**最近 ``delivery_days`` 天（含当天）。
+
+    与 :func:`resolve_period` 解耦：无论效率页用 MTD 还是滚动 N 天，
+    配送页始终是「biz_date - (N-1) ~ biz_date」，默认 30 天。
+    例：biz_date = 2026-11-11、N = 30 → 2026-10-13 ~ 2026-11-11。
+    """
+    days = max(int(settings.efficiency.delivery_days or 30), 1)
+    return ctx.biz_date - timedelta(days=days - 1), ctx.biz_date
 
 
 def run_efficiency_report(settings: Settings | None = None, dry_run: bool = False,
@@ -85,11 +100,14 @@ def run_efficiency_report(settings: Settings | None = None, dry_run: bool = Fals
         ctx.engine = engine
 
     start, end = resolve_period(settings, ctx)
+    d_start, d_end = resolve_delivery_period(settings, ctx)
 
     wb = Workbook()
     wb.remove(wb.active)
     summary: dict[str, int] = {}
     notes: list[str] = []
+    # 邮件正文用：{页 key: 行}，与写入 Excel 的行同源（效率页已归一为统一键名）
+    body_rows: dict[str, list[dict]] = {}
 
     for cls in HANDLERS:
         handler = cls()
@@ -111,12 +129,14 @@ def run_efficiency_report(settings: Settings | None = None, dry_run: bool = Fals
             notes.append(f"{handler.sheet_name}：取数失败（{exc.__class__.__name__}）")
             continue
         handler.build(wb, rows, ctx, start, end)
+        body_rows[handler.key] = handler.normalize(rows)
         summary[handler.sheet_name] = len(rows)
         log.info("efficiency sheet built: %s rows=%d", handler.sheet_name, len(rows))
 
-    # 明细类页（TableHandler）：追加在聚合页之后，共用同一工作簿与同一统计区间
+    # 明细类页（TableHandler）：追加在聚合页之后，共用同一工作簿；
+    # 配送页用独立窗口（最近 delivery_days 天），不跟随效率页的 date_range
     for tcls in TABLE_HANDLERS:
-        thandler = tcls(start, end)
+        thandler = tcls(d_start, d_end)
         try:
             trows = sample.get(thandler.key, []) if dry_run else thandler.fetch(ctx)
         except Exception as exc:
@@ -124,21 +144,31 @@ def run_efficiency_report(settings: Settings | None = None, dry_run: bool = Fals
             notes.append(f"{thandler.sheet_name_en or thandler.sheet_name}：取数失败（{exc.__class__.__name__}）")
             continue
         thandler.build(wb, trows, ctx)
+        body_rows[thandler.key] = list(trows)
         name = thandler.sheet_name_en or thandler.sheet_name
         summary[name] = len(trows)
         log.info("detail sheet built: %s rows=%d", name, len(trows))
 
     if not wb.sheetnames:
         raise RuntimeError("效率报表所有 Sheet 均未生成，终止本次任务")
+    if notes:
+        # 邮件正文改为数据型（四节今日数据）后不再列「跳过/失败」清单，
+        # 但这些信息必须留在日志里，否则缺页会静默通过。
+        log.warning("效率报表有 %d 项未生成：%s", len(notes), "；".join(notes))
 
     path = save_workbook(wb, settings.output_dir, ctx.biz_date,
                          prefix=settings.efficiency.file_prefix or DEFAULT_PREFIX)
+    log.info("efficiency workbook: %s | 效率页 %s ~ %s | 配送页 %s ~ %s | 各页行数 %s",
+             path, start, end, d_start, d_end, summary)
 
     if send and not dry_run:
         period = f"{start:%Y-%m-%d} ~ {end:%Y-%m-%d}"
+        d_period = f"{d_start:%Y-%m-%d} ~ {d_end:%Y-%m-%d}"
         cfg = settings.efficiency.mail or settings.mail
-        subject = format_subject(cfg.subject or "作业效率报表 {period}", ctx.date_str(), period)
-        html = build_html("作业效率报表", period, summary, notes)
+        subject = format_subject(cfg.subject or "[WH Efficiency Report] {date}",
+                                 ctx.date_str(), period)
+        html = build_efficiency_mail_body(body_rows, ctx.biz_date,
+                                          period=period, delivery_period=d_period)
         send_mail(cfg, subject, html, [path])
 
     if engine is not None:
