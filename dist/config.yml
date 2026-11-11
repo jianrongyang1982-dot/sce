@@ -78,9 +78,20 @@ email:
   # 是否使用 SSL（端口 465 时设为 true）
   use_ssl: true
   from_address: "mms.warehouse.auto@gmail.com"
-  # 收件人列表（按用户要求暂时不变）
+  # 收件人列表（两套发送器共用：order_inventory 日报/周报 + wh_operation WMS 日报/效率报表）
   to:
-    - "wmsp.manager@mumuso.ae"
+    - "waleed@mumuso.ae"        # Waleed Tariq
+    - "jim@mumuso.ae"        # Jim Huang
+    - "mohammed@mumuso.ae"        # MOHAMMED ABDUL QUALEQUE
+    - "ahamed@mumuso.ae"        # AHAMED KABEER CHENGALA ABDULLA
+    - "subramaniyan@mumuso.ae"        # SUBRAMANIYAN SIVAJI
+    - "atl@mumuso.ae"        # Muhammad Aashir
+    - "datateam@mumuso.ae"        # Mr. Ravindu
+    - "datateam1@mumuso.ae"        # Chamitha
+    - "datateam3@mumuso.ae"        # Suraj Bahadur
+    - "datateam2@mumuso.ae"        # Alishan Dhimal
+    - "thosiban11@gmail.com"        # Thosiban
+    - "wh.ecomsup@mumuso.ae"        # ABDULLAHA RASID
   # 抄送人列表（可选）
   cc: []
   # 邮件主题模板，支持 {date} 占位符
