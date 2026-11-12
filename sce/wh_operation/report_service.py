@@ -18,7 +18,8 @@ from sce.wh_operation.excel.no_picking_location_handler import NoPickingLocation
 from sce.wh_operation.excel.picking_data_handler import PickingDataHandler
 from sce.wh_operation.excel.po_no_picking_location_handler import PoNoPickingLocationHandler
 from sce.wh_operation.excel.store_return_handler import StoreReturnHandler
-from sce.wh_operation.mail.mailer import build_html, send_mail
+from sce.wh_operation.mail.daily_body import build_daily_mail_body
+from sce.wh_operation.mail.mailer import send_mail
 from sce.wh_operation.settings import Settings, format_subject, load_settings
 
 log = logging.getLogger(__name__)
@@ -66,6 +67,8 @@ def run_daily_report(settings: Settings | None = None, dry_run: bool = False,
     wb.remove(wb.active)
     summary: dict[str, int] = {}
     notes: list[str] = []
+    #: handler.key -> 该页原始行；邮件正文按仓库汇总时直接复用，不再重查库
+    data_map: dict[str, list[dict]] = {}
 
     for name, handler in build_handlers(settings):
         try:
@@ -74,9 +77,11 @@ def run_daily_report(settings: Settings | None = None, dry_run: bool = False,
             log.exception("fetch failed: %s", handler.key)
             notes.append(f"{name}：取数失败（{exc.__class__.__name__}）")
             summary[name] = 0
+            data_map[handler.key] = []
             continue
         handler.build(wb, rows, ctx)
         summary[name] = len(rows)
+        data_map[handler.key] = list(rows)
         log.info("sheet built: %s rows=%d", name, len(rows))
 
     if not wb.sheetnames:
@@ -87,7 +92,7 @@ def run_daily_report(settings: Settings | None = None, dry_run: bool = False,
 
     if send and not dry_run:
         subject = format_subject(settings.mail.subject, ctx.date_str())
-        html = build_html("仓库运营日报", ctx.date_str(), summary, notes)
+        html = build_daily_mail_body(data_map, ctx.biz_date, path.name, notes)
         send_mail(settings.mail, subject, html, [path])
 
     if engine is not None:

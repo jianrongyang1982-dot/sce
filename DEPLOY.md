@@ -428,7 +428,41 @@ main.exe                 # 常驻调度
 - ① 集装箱跟踪页：`row = 4` 起渲染明细、冻结 `C4`；⑪ 配送差异页：整页英文说明在行 3，三套自 `row_offset = 3` 起纵向排列，冻结 `B4`。
 - 改副标题文案只改各 `add_*_sheet()` 的 `subtitle` / `subtitle_en` 字符串，不涉及取数逻辑。
 
-### 8.6 效率报表 8 页清单（`wh_operation` 第二封邮件）
+### 8.6 明细日报 6 页与邮件正文（`Daily_WH_Ops_Report`）
+
+附件 `Daily_WH_Ops_Report-YYYYMMDD.xlsx`，6 页（顺序即 `wms_daily.sheets` 顺序）：
+
+| # | Sheet | SQL | 口径 |
+| --- | --- | --- | --- |
+| 1 | Daily Picking | `picking_data.sql` + `picking_data_w02.sql` | 当日拣货，按货主分块；W02 按「门店 × 品类」透视成 SHOES / ACCESSORIES-GWP / SHOPPING BAGS 三列，D31 排除 |
+| 2 | Container Receiving | `container_receiving.sql` | 未完成验收的收货单（flag = 0），全量不限日期 |
+| 3 | Store Return | `store_return.sql` | 进行中的门店退货验收单（flag = 1），全量不限日期 |
+| 4 | Stock No Pick Loc | `no_picking_location.sql` | 有库存但无拣货位 |
+| 5 | PO No Pick Loc | `po_no_picking_location.sql` | 有订单但无拣货位 |
+| 6 | Item Not In Pick Loc | `inv_item_not_in_pick_loc.sql` | 库存商品不在拣货位 |
+
+主题：`[Daily WH Operations Report] {date}`（`wms_daily.mail.subject`）。**必须显式配置**：留空会回退到顶层 `email.subject_template`，与 15 页日报撞名（2026-11-12 前即为此状态）。
+
+正文由 `sce/wh_operation/mail/daily_body.py::build_daily_mail_body()` 生成，**英文三节，每节一张按仓库（Owner_ID）汇总表 + 一张明细表**：
+
+| 节 | 汇总表列 | 明细表 | 取数页 |
+| --- | --- | --- | --- |
+| 1. Daily Picking Data | Warehouse / Stores / Total SKUs / Order Qty / Order Qty w/ Shopping Bag | 门店一行（Store Code / Store Name / SKU / 两个件数） | Daily Picking |
+| 2. Containers Pending Receiving Inspection | Warehouse / Pending Docs / Containers / PO Qty / Received Qty / Diff Qty / Not Putaway Qty / Oldest Receiving / Max Days | 单据一行（收货日 / 箱号 / 收货单号 / 供应商 / 数量 / 未上架 / Days） | Container Receiving |
+| 3. Store Returns Pending Receiving Inspection | Warehouse / Pending Docs / Return Qty / Received Qty / Not Received Qty / Putaway Qty / Not Putaway Qty / Oldest Receiving / Max Days | 单据一行（收货日 / 门店 / 部门 / 退货单号 / 类型 / 数量 / Days） | Store Return |
+
+口径要点：
+
+- `report_service.run_daily_report()` 把每页 `handler.fetch()` 的结果同时交给 `handler.build()` 与正文生成器，**正文不重新查库**，因此与附件同源同口径。
+- 「待验收」直接沿用两个 SQL 的既有筛选，正文不再二次过滤，明细行数 = 附件页行数。
+- `Days = biz_date − 单据日期`；超过 5 天的单元格标红（`#FFC7CE`），与附件页浅红行同口径。
+- `Containers` 是去重箱号数；W03（BF）不录箱号（值为 `0`），故显示 0，属预期。
+- W02 在正文里显示 `DZL`（与附件块标题一致），DB 的 `owner_name` 是 `TS Warehouse`。
+- 单页取数失败时该页传空列表，正文对应节显示占位文案，失败原因进正文末尾 `Data notes`。
+
+> 附件两页（Container Receiving / Store Return）的合计行在 2026-11-12 前恒为 0：`base_handler._write_total()` 只累加 `int/float`，而 SQL 的 `SUM()` 返回 `Decimal`。已改为同时接受 `Decimal`。
+
+### 8.7 效率报表 8 页清单（`wh_operation` 第二封邮件）
 
 附件 `WH_Efficiency_Report-YYYYMMDD.xlsx`（旧前缀 `Work Efficiency Report`，`excel_writer.KNOWN_PREFIXES` 仍纳入清理）。前 7 页为「货主 × 日期」聚合页，第 8 页为明细表；**第 1~7 页**的统计区间由 `wms_daily.efficiency.date_range` 决定，**第 8 页（Delivery Data）独立**，固定取最近 `wms_daily.efficiency.delivery_days` 天（默认 30，含当天）。
 
@@ -453,7 +487,7 @@ main.exe                 # 常驻调度
 - `delivery_data.sql` 的 `Store_Name` 用 `MAX()` 包一层、`ORDER BY` 走 SELECT 别名（`Plan_Date, Car_No`），以兼容 `ONLY_FULL_GROUP_BY`。
 - 排障：单页取数失败只跳过该页并记 `notes`，工作簿仍会保存为 N-1 页 —— 核对日志 `workbook saved ... (N sheets)` 应为 **8 sheets**。
 
-### 8.7 效率报表邮件（`WH_Efficiency_Report`）
+### 8.8 效率报表邮件（`WH_Efficiency_Report`）
 
 主题：`[WH Efficiency Report] {date}`（`wms_daily.efficiency.mail.subject`，留空则用代码默认值）。
 
@@ -475,7 +509,7 @@ main.exe                 # 常驻调度
 - 纯文本部分由 `mailer.html_to_text()` 从 HTML 反推（单元格 ` | ` 分隔、行换行），纯文本客户端也能看到全部数字。
 - 单页取数失败时该节显示占位，缺页原因只写日志（`效率报表有 N 项未生成`），不再进正文。
 
-### 8.8 周报邮件（`Weekly_WH_Ops_Report`）
+### 8.9 周报邮件（`Weekly_WH_Ops_Report`）
 
 附件 `Weekly_WH_Ops_Report_YYYYMMDD.xlsx`（按货主/仓库各一页，行 = 周一~周日 + Total）随一封**英文周报邮件**发出：
 

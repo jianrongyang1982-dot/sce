@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Sequence
 
 from openpyxl import Workbook
@@ -162,9 +163,11 @@ class TableHandler(ABC):
         for c, col in enumerate(cols, start=1):
             if not col.total:
                 continue
-            total = 0
+            total: Any = 0
             for r in rows:
                 v = r.get(col.key)
-                if isinstance(v, (int, float)):
+                # OceanBase/MySQL 的 SUM() 返回 Decimal，只认 int/float 会把整列合计算成 0
+                # （集装箱收货 / 门店退货验收两页曾因此恒显示 0）。
+                if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
                     total += v
             ws.cell(row=row, column=c, value=round(total, 2) if isinstance(total, float) else total)

@@ -274,7 +274,12 @@ def send_mail(cfg: MailConfig, subject: str, html_body: str,
 
 
 def build_html(title: str, biz_date: str, summary: dict[str, int], notes: Sequence[str] = ()) -> str:
-    """邮件正文：各 Sheet 行数概览 + 备注。"""
+    """邮件正文：各 Sheet 行数概览 + 备注。
+
+    2026-11-12 起日报正文改用 `mail/daily_body.py::build_daily_mail_body()`
+    （按仓库汇总的三节数据型正文，含明细表）；本函数保留作「只要行数、不要明细」
+    的极简摘要/回退用途，当前没有调用点。
+    """
     rows = "".join(
         f'<tr><td style="padding:6px 12px;border-bottom:1px solid #e3e8ef;">{name}</td>'
         f'<td style="padding:6px 12px;border-bottom:1px solid #e3e8ef;text-align:right;">{cnt}</td></tr>'

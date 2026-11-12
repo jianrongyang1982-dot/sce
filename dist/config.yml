@@ -444,8 +444,9 @@ wms_daily:
     # 收件人统一沿用顶层 email.to / email.cc；留空即不覆盖
     to: []
     cc: []
-    # 主题留空则沿用顶层 email.subject_template
-    subject: null
+    # 主题留空则沿用顶层 email.subject_template（那是 15 页日报的主题，
+    # 两封日报会同名，故这里显式指定，与附件名 Daily_WH_Ops_Report 对齐）
+    subject: "[Daily WH Operations Report] {date}"
 
   efficiency:
     enabled: true
