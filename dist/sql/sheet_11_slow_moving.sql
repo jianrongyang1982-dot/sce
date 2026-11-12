@@ -60,7 +60,6 @@ FROM (
             ON t1.shopid = t2.shopid
             AND t1.cellno = t2.cellno
             AND t2.buffertype IN ('0')
-            AND t2.cellhabitude IN ('1', '5')
         LEFT JOIN iscemdmdb.bmgoodsdc t3
             ON t1.shopid = t3.shopid
             AND t1.ownerid = t3.ownerid

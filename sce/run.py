@@ -68,10 +68,12 @@ from sce import config as app_config
 # ----------------------------------------------------------------------------
 SCHEDULE_CONFIG = [
     # 修复: 原 "typ2e" 为拼写错误, 会静默 fallback 成 daily, 现改回 "type"
-    {"service": "DWD_Outbound", "type": "daily", "at": "08:32"},
+    # {"service": "DWD_Outbound", "type": "daily", "at": "08:32"},
 
     # ===== CSV (converge.csv) 生成的 11 个服务, 填时间即可启用 =====
     # --- 出库 ---
+    {"service": "DWD_Outbound",               "type": "interval", "unit": "minutes", "value": 5},
+
     {"service": "DWD_Outbound_Dept",          "type": "interval", "unit": "minutes", "value": 5},
     {"service": "DWD_Outbound_Whole",         "type": "interval", "unit": "minutes", "value": 5},
     # --- 出货在途 ---
@@ -87,18 +89,18 @@ SCHEDULE_CONFIG = [
     {"service": "DWD_Discrepancy_Outbound",    "type": "interval", "unit": "minutes", "value": 5},
     # --- 入库 / 拣货 ---
     {"service": "DWD_Inbount",                 "type": "interval", "unit": "minutes", "value": 5},
-    {"service": "DWD_Pick",                    "type": "interval", "unit": "minutes", "value": 5},
+    {"service": "DWD_Pick",                    "type": "interval", "unit": "minutes", "value": 10},
 
     # ===== 报表任务 (sce.order_inventory) =====
     # 时间沿用原 schedule.cron="0 20 * * *" / weekly.cron="0 9 * * 1"
     # 生成 Excel 并按唯一配置 config.yml 的 email 段发送邮件; 不需要发邮件时可加 "skip_email": True
-    {"report": "daily",  "type": "daily",  "at": "12:12"},
-    {"report": "weekly", "type": "weekly", "day": "monday", "at": "12:12"},
+    {"report": "daily",  "type": "daily",  "at": "21:30"},
+    {"report": "weekly", "type": "weekly", "day": "sunday", "at": "22:00"},
 
     # ===== wms_daily (由 Desktop/dd 迁入): 6 页明细日报 + 4 页效率报表 =====
     # 两封独立邮件 / 两个独立附件，时间沿用原 dd 的 21:00
-    {"report": "wms_daily",      "type": "daily", "at": "12:13"},
-    {"report": "wms_efficiency", "type": "daily", "at": "12:15"},
+    {"report": "wms_daily",      "type": "daily", "at": "08:00"},
+    {"report": "wms_efficiency", "type": "daily", "at": "21:00"},
 ]
 
 
