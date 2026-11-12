@@ -133,3 +133,99 @@ WHERE t1.sheetdate >= {{LAST_WEEK_START}}
   AND t1.sheettype NOT IN ('9123008')
 GROUP BY t1.ownerid, t1.sheetdate
 ORDER BY Owner_ID, Document_Date;
+
+-- ============================================================
+-- 以下 4 个查询（2026-11-12 新增）**只服务周报邮件正文**，不参与 Excel 渲染。
+-- 目的：按「仓库（Owner_ID）」给出一周的单据数 / 总量 / 满足率，
+--       避免在 Python 端把「按日的 COUNT(DISTINCT)」相加造成重复计数
+--       （同一张单据跨两天时，逐日去重相加会多算）。
+-- Excel 页仍只吃上面 4 个 *_daily 查询，口径与历史完全一致。
+-- ============================================================
+
+-- @query:inbound_weekly
+-- 入库：按仓库汇总一周的收货单数、订单件数、实收件数（单据级去重）
+SELECT
+    x.Owner_ID,
+    MAX(x.Owner_Name) AS Owner_Name,
+    COUNT(DISTINCT x.sheetid) AS receive_doc_cnt,
+    SUM(x.po_qty)             AS po_qty,
+    SUM(x.receive_qty)        AS receive_qty
+FROM (
+    SELECT t1.ownerid AS Owner_ID, MAX(t1.ownername) AS Owner_Name, t1.sheetid
+        , SUM(t2.orderqty) AS po_qty, SUM(t2.checkqty) AS receive_qty
+    FROM imimportsum t1
+    INNER JOIN imimportsumitem t2
+        ON t1.entid = t2.entid AND t1.sheetid = t2.sheetid
+    INNER JOIN imchecksum t3
+        ON t1.entid = t3.entid AND t1.sheetid = t3.importsumno AND t3.flag <> 99
+    INNER JOIN (
+        SELECT t2.entid, t1.shopid, t2.importsumno
+        FROM imimport t1
+        INNER JOIN imimportmerge t2
+            ON t1.entid = t2.entid AND t1.shopid = t2.shopid AND t1.sheetid = t2.importno
+        GROUP BY t2.entid, t1.shopid, t2.importsumno
+    ) t4
+        ON t1.entid = t4.entid AND t1.shopid = t4.shopid AND t1.sheetid = t4.importsumno
+    WHERE t1.flag >= 1
+      AND DATE(t3.sheetdate) >= {{LAST_WEEK_START}}
+      AND DATE(t3.sheetdate) <= {{LAST_WEEK_END}}
+    GROUP BY t1.ownerid, t1.sheetid
+) x
+GROUP BY x.Owner_ID
+ORDER BY x.Owner_ID;
+
+-- @query:putaway_weekly
+-- 上架：按仓库汇总一周的上架单数、上架件数（按上架作业日 operatedate）
+SELECT
+    t2.ownerid AS Owner_ID,
+    MAX(t2.ownername) AS Owner_Name,
+    COUNT(DISTINCT t1.sheetid) AS putaway_doc_cnt,
+    SUM(CASE WHEN t2.flag = 13 THEN t2.realqty ELSE 0 END) AS putaway_qty
+FROM iminstock t1
+INNER JOIN iminstockitem t2
+    ON t1.entid = t2.entid AND t1.shopid = t2.shopid AND t1.sheetid = t2.sheetid
+WHERE t2.flag = 13
+  AND DATE(t2.operatedate) >= {{LAST_WEEK_START}}
+  AND DATE(t2.operatedate) <= {{LAST_WEEK_END}}
+GROUP BY t2.ownerid
+ORDER BY t2.ownerid;
+
+-- @query:outbound_weekly
+-- 出库：按仓库汇总一周的出库单数、门店数、箱数（只排除 9123008 配送单）
+SELECT
+    t1.ownerid AS Owner_ID,
+    MAX(t1.ownername) AS Owner_Name,
+    COUNT(DISTINCT t1.sheetid)  AS outbound_doc_cnt,
+    COUNT(DISTINCT t1.custid)   AS store_count,
+    COUNT(DISTINCT t2.lpnname)  AS box_count
+FROM omdeliver t1
+INNER JOIN omdeliveritem t2
+    ON t1.entid = t2.entid AND t1.sheetid = t2.sheetid
+WHERE t1.sheetdate >= {{LAST_WEEK_START}}
+  AND t1.sheetdate <= {{LAST_WEEK_END}}
+  AND t1.sheettype NOT IN ('9123008')
+GROUP BY t1.ownerid
+ORDER BY t1.ownerid;
+
+-- @query:delivery_weekly
+-- 配送满足率：按仓库汇总一周的配送单数、门店数、订单/配送件数与行满足数
+--   口径与「12 配送满足率 Fill Rate」一致：
+--     Document_Type IN (9123000, 9123008)、Flag = 100、
+--     排除 6 个非售卖品类、满足行 = Delivery_Qty >= Order_Qty
+SELECT
+    Owner_ID,
+    COUNT(DISTINCT Sheet_ID)  AS delivery_doc_cnt,
+    COUNT(DISTINCT Store_ID)  AS store_count,
+    SUM(Order_Qty)            AS ordered_qty,
+    SUM(Delivery_Qty)         AS delivered_qty,
+    COUNT(*)                  AS line_cnt,
+    SUM(CASE WHEN Delivery_Qty >= Order_Qty THEN 1 ELSE 0 END) AS fulfilled_line_cnt
+FROM iscewmsdb.dwd_outbound
+WHERE Document_Type IN ('9123000', '9123008')
+  AND Flag = 100
+  AND Category_No NOT IN ('201', '202', '103', '118', '120', '507')
+  AND Owner_ID IS NOT NULL
+  AND Sheet_Date >= {{LAST_WEEK_START}}
+  AND Sheet_Date <= {{LAST_WEEK_END}}
+GROUP BY Owner_ID
+ORDER BY Owner_ID;

@@ -264,9 +264,12 @@ def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
                 to_override=to_list,
                 cc_override=cc_list,
                 subject_template=weekly_config.get(
-                    "subject_template", "[物流运营周报] {date}"
+                    "subject_template", "[Weekly WH Operations Report] {date}"
                 ),
+                # 周报正文 2026-11-12 起改为 HTML（英文 3 节 + 按仓库汇总小表），
+                # body_is_html=True 时 mail_sender 会自动附一份由 HTML 反推的纯文本
                 body_override=build_weekly_mail_body(data, week_start, week_end),
+                body_is_html=True,
             )
             if ok:
                 logger.info("Weekly email sent successfully")

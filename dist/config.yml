@@ -354,7 +354,7 @@ weekly:
   # 输出目录，留空则沿用 report.output_dir
   output_dir: null
   # 邮件主题模板，{date} = 周区间，如 "2026-10-19 ~ 2026-10-25"
-  subject_template: "[物流运营周报] {date}"
+  subject_template: "[Weekly WH Operations Report] {date}"
   # 收件人 / 抄送，留空则沿用 email.to / email.cc
   to: []
   cc: []

@@ -475,6 +475,34 @@ main.exe                 # 常驻调度
 - 纯文本部分由 `mailer.html_to_text()` 从 HTML 反推（单元格 ` | ` 分隔、行换行），纯文本客户端也能看到全部数字。
 - 单页取数失败时该节显示占位，缺页原因只写日志（`效率报表有 N 项未生成`），不再进正文。
 
+### 8.8 周报邮件（`Weekly_WH_Ops_Report`）
+
+附件 `Weekly_WH_Ops_Report_YYYYMMDD.xlsx`（按货主/仓库各一页，行 = 周一~周日 + Total）随一封**英文周报邮件**发出：
+
+| 项 | 值 |
+| --- | --- |
+| 主题 | `[Weekly WH Operations Report] {date}`（`weekly.subject_template`，`{date}` 为周区间，如 `2026-11-02 ~ 2026-11-08`） |
+| 正文形态 | `multipart/alternative`：HTML（英文 3 节 + 每节内嵌「按仓库汇总」小表）+ 由 HTML 反推的纯文本回退 |
+| 正文生成 | `sce/order_inventory/weekly_mail.py::build_weekly_mail_body()`，**只读本轮 `weekly_ops` 页的查询结果**，不重查数据库 |
+
+正文严格按业务方模板（`Dear Team,` → 三个作业领域 → 按仓库汇总要求 → 目标 → 致谢 / Best regards），三节与指标：
+
+| 节 | 表列 | 数据来源 |
+| --- | --- | --- |
+| 1. Inbound Operations | Warehouse / Inbound Orders / PO Qty / Received Qty / Receiving Rate / Putaway Qty / Putaway Rate | `inbound_weekly` + `putaway_weekly` |
+| 2. Outbound Operations | Warehouse / Outbound Orders / Picking Lines / Picking Qty / Shipped Cartons / Stores Served / Fulfillment Rate (Lines) / Fulfillment Rate (Pcs) | `outbound_weekly` + `picking_daily` |
+| 3. Delivery Operations | Warehouse / Delivery Orders / Stores Delivered / Delivered Qty / Delivery Fulfillment Rate / Line Fulfillment Rate / Short Qty | `delivery_weekly`（`dwd_outbound`） |
+
+口径要点：
+
+- **仓库维度 = `Owner_ID`**（W01 MMS / W02 TS / W03 BF / W04 Seira / W90 Hoga），与附件「一仓一页」完全对应。
+- `sheet_15_weekly_ops.sql` 里的 `inbound_weekly` / `putaway_weekly` / `outbound_weekly` / `delivery_weekly` 是**2026-11-12 新增、只服务本正文**的查询：按「一周」做单据级 `COUNT(DISTINCT)`，避免把逐日的去重值相加（同一单据跨两天会多算）。原 4 个 `*_daily` 查询仍只供 Excel 使用，口径未动。
+- 因此正文的 `Stores Served` / `Inbound Orders` 是**整周去重值**，会比 Excel Total 行的「各日相加」小（如 W01 门店 109 vs 172），属预期差异，不要当 bug 修。
+- 比率一律「分子 ÷ 分母」重算，分母为 0 显示 `-`（不是 `0.00%`）；某仓整周无该环节作业时整行显示 `-`，避免一排 0 被误读。
+- 上架率可 >100%（本周上架含此前周次的收货）、拣货完成率可 >100%（超拣），均不封顶，页脚有说明。
+- 新查询缺失（旧版 SQL / 单条取数失败）时自动回退到 `*_daily` 逐行相加，单据数列显示 `-`，不抛异常、不影响 Excel。
+- 改文案只改 `weekly_mail.py`；改主题只改 `config.yml` 的 `weekly.subject_template`。
+
 ---
 
 ## 9. 故障排查
