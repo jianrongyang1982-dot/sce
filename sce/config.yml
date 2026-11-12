@@ -214,7 +214,7 @@ sheets:
       - pick_ctn
     # 实际拣货箱数来自 dwd_pick（COUNT DISTINCT BoxNo，9123003）
 
-  - name: "6 退货(门店) Returns"
+  - name: "6 退货(门店) Store Return"
     sql_file: "sheet_07_returns_store.sql"
     # SQL 文件含三个独立查询: brand_period + monthly_12m + monthly_12m_by_brand（月度区按品牌分块转置，同 ③ Retail）
     type: brand_period_4col
@@ -226,7 +226,7 @@ sheets:
       - line_cnt
       - qty
 
-  - name: "7 退货(批发) Wholesale"
+  - name: "7 退货(批发) Wholesale Return"
     sql_file: "sheet_08_returns_wholesale.sql"
     # SQL 文件含三个独立查询: brand_period + monthly_12m + monthly_12m_by_brand（月度区按品牌分块转置，同 ③ Retail）
     type: brand_period_4col
@@ -238,7 +238,7 @@ sheets:
       - line_cnt
       - qty
 
-  - name: "8 退货(部门) Dept"
+  - name: "8 退货(部门) Requisition Return"
     sql_file: "sheet_09_returns_dept.sql"
     # SQL 文件含三个独立查询: brand_period + monthly_12m + monthly_12m_by_brand（月度区按品牌分块转置，同 ③ Retail）
     type: brand_period_4col
@@ -266,12 +266,15 @@ sheets:
     # 数据源: invcellqty + cmcell + bmgoodsdc + bmgoodsowner + bmbrand
     # 说明: 实时库存快照，按品牌统计各库龄段 SKU 数量
     # 库龄段: 0-30天 / 31-90天 / 91-180天 / >180天
-    # 版式: 品牌编码/品牌名称 + 四档 SKU 数 + 合计 + 各档占比% + 呆滞率%
+    # 版式: 品牌编码/品牌名称 + 四档 SKU 数 + 合计 + 四档库存金额 + 合计金额 + 各档占比% + 呆滞率%
     #       （按用户要求已去掉原「商品品项 Sku_Count」列；该值恒等于四档之和=合计）
     # 指标: Aging_30_Bucket, Aging_90_Bucket, Aging_180_Bucket, More_Than_Aging_Bucket
+    #       Inv_amt_30d, Inv_amt_90d, Inv_amt_180d, Inv_amt_Other（金额 = 库存数量 × adviceprice）
     # 注意: 统计的是 SKU 数量，非库存数量；deptid 过滤 '000000'
+    #       v_goods 每 GDID 两行，SQL 已先按 GDID 聚合再 LEFT JOIN，避免数量/金额翻倍；
+    #       Hooga(1999) 商品不在 v_goods 中，金额为 0（页面显示 -，不计入合计）
 
-  - name: "11 配送差异 Delivery Variance"
+  - name: "11 配送差异 Delivery Discrepancy"
     sql_file: "sheet_12_delivery_variance.sql"
     type: brand_period_4col
     table: "dwd_discrepancy"

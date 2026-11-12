@@ -1,5 +1,5 @@
 -- ============================================================
--- Sheet: 11 配送差异 Delivery Variance
+-- Sheet: 11 配送差异 Delivery Discrepancy
 -- 数据源: iscewmsdb.dwd_discrepancy
 -- 字段映射:
 --   Sheet_Date    -> 配送日期 (date)

@@ -1,5 +1,5 @@
 -- ============================================================
--- Sheet: 7 退货(批发) Wholesale
+-- Sheet: 7 退货(批发) Wholesale Return
 -- 数据源: iscewmsdb.dwd_return
 -- 单据类型: Document_Type = 9112001
 -- 字段映射:

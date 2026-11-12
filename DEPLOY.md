@@ -403,8 +403,8 @@ main.exe                 # 常驻调度
 | 2.3 Requisition — today | 同上（部门数） | 页「5 领用部门 Requisition」今日维度 |
 | 2.4 By Brand Summary | 按品牌：零售/批发/领用、出库合计、退货合计、净出库、退货率 | 页「汇总总览 Overview」第 38~48 行（⑥ 按品牌汇总，本月 MTD） |
 | 3. Delivery Fulfillment Rate | 品牌 × 月份，配送行数满足率 + 年度重算列 | 页「14 品牌配送满足率分析 Brand Fill Rate」 |
-| 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「11 配送差异 Delivery Variance」⑦ 差异行数块 |
-| 5. Inventory Management | 5.1 数量/金额/SKU 数（仅 `000000` Normal 存货地，SKU = 该存货地内 `COUNT(DISTINCT gdid)`）；5.2 四档库龄 SKU 数 + 呆滞率 | 页「9 库存 Inventory」/ 页「10 呆滞库存 Slow-moving」 |
+| 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「11 配送差异 Delivery Discrepancy」⑦ 差异行数块 |
+| 5. Inventory Management | 5.1 数量/金额/SKU 数（仅 `000000` Normal 存货地，SKU = 该存货地内 `COUNT(DISTINCT gdid)`）；5.2 四档库龄 SKU 数 + 呆滞率（页内另含各档库存金额） | 页「9 库存 Inventory」/ 页「10 呆滞库存 Slow-moving」 |
 
 2.1~2.3 只列**当日确有出库单据**的品牌（`brand_period` 的 `today` 行天然如此），当日无单据时输出一行 `No shipment recorded today`；2.4 与 5.x 保留全品牌行（含 0 行），与附件页签逐行对齐。5.1 的 SKU 数**不是**页「9 库存」C 列的品牌级去重值（那列跨全部存货地），而是 `000000` 存货地内的 SKU 品项数，与该页 `000000` 块的「SKU数」子列一致。
 

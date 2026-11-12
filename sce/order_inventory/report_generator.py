@@ -270,7 +270,7 @@ class ReportGenerator:
              "allocation date (Allocate_Date). The monthly block is transposed by brand: col A merged per "
              "brand, col B metrics as rows, cols C-N the last 12 months, col O the annual total, one blank "
              "row between brand blocks; the last block is the all-brand subtotal (de-duplicated metrics "
-             "cannot be obtained by adding brand blocks). Sheets 4 Wholesale / 5 Requisition / 6-8 Returns "
+             "cannot be obtained by adding brand blocks). Sheets 4 Wholesale / 5 Requisition / 6-8 Return "
              "use exactly the same monthly layout."),
             ("④ 批发客户发货", "4. Wholesale Shipments",
              "五时段：批发客户数、订单数、订单行数、订单数量、实际拣货箱数（黄底加粗）；日期按配货日 Allocate_Date 归集。"
@@ -283,17 +283,17 @@ class ReportGenerator:
              "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
              "Five periods: Departments, Orders, Order Lines, Order Qty, Picked Cartons (highlighted); "
              "grouped by allocation date (Allocate_Date). Monthly block as in sheet 3."),
-            ("⑥ 退货-门店", "6. Returns (Stores)",
+            ("⑥ 退货-门店", "6. Store Return",
              "五时段：退货门店数、订单数、订单行数、退货数量（无「件数环比」列）。"
              "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
              "Five periods: Stores, Orders, Order Lines, Return Qty (no PCS MoM column). Monthly block as "
              "in sheet 3."),
-            ("⑦ 退货-批发客户", "7. Returns (Wholesale)",
+            ("⑦ 退货-批发客户", "7. Wholesale Return",
              "五时段：退货批发客户数、订单数、订单行数、退货数量（无「件数环比」列）。"
              "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
              "Five periods: Wholesale customers, Orders, Order Lines, Return Qty (no PCS MoM column). "
              "Monthly block as in sheet 3."),
-            ("⑧ 退货-领回部门", "8. Returns (Dept)",
+            ("⑧ 退货-领回部门", "8. Requisition Return",
              "五时段：领回退回部门数、订单数、订单行数、退货数量（无「件数环比」列）。"
              "月度统计同 ③ 按品牌分块转置（A 列品牌合并、块间留空白行、末块全品牌小计）。",
              "Five periods: Departments, Orders, Order Lines, Return Qty (no PCS MoM column). Monthly "
@@ -305,12 +305,15 @@ class ReportGenerator:
              "Each of the 7 storage locations has SKU Count / Qty / Amount columns, plus total Qty and total "
              "Amount. Locations are extensible (insert 3 columns before the total column)."),
             ("⑩ 呆滞库存 Slow-moving", "10. Slow-moving stock",
-             "按品牌分行，直接给出 4 档动销 SKU 数：≤30 / 31-90 / 91-180 / >180 天，"
-             "另含合计、各档占比% 与呆滞率（不再单列商品品项 Sku_Count）；呆滞率 =（91-180 + >180）÷ 合计。",
+             "按品牌分行，给出 4 档动销 SKU 数：≤30 / 31-90 / 91-180 / >180 天，各档对应库存金额，"
+             "另含合计、各档占比% 与呆滞率（不再单列商品品项 Sku_Count）；呆滞率 =（91-180 + >180）÷ 合计。"
+             "金额 = 库存数量 × 建议零售价（adviceprice）；品牌在商品主数据中无建议零售价时金额显示 - 且不计入合计。",
              "One row per brand with the number of active SKUs in 4 aging buckets: <=30 / 31-90 / 91-180 / "
-             ">180 days, plus the total, each bucket share (%) and the slow-moving rate ((91-180 + >180) / "
-             "total). Sku_Count is no longer listed separately."),
-            ("⑪ 配送差异 Delivery Variance", "11. Delivery Variance",
+             ">180 days, each bucket's stock amount, plus the total, each bucket share (%) and the "
+             "slow-moving rate ((91-180 + >180) / total). Sku_Count is no longer listed separately. "
+             "Amount = stock qty x advice price; brands with no advice price in the item master show - and "
+             "are excluded from the total."),
+            ("⑪ 配送差异 Delivery Discrepancy", "11. Delivery Discrepancy",
              "按 Ration_Dif 分三套完整纵向排列：短发 Short（1）/ 超发 Over（2）/ 全部差异 All Variances（1+2，SQL 单独聚合去重指标，与改造前口径一致）；"
              "每套含「品牌 × 五时段」+「月度统计按品牌分块转置」（同 ③ 零售发货页），月度块 A 列标签为「类型·品牌」组合、块间留空白行、末块为该类型全品牌小计；"
              "4 指标：差异门店数、差异订单数、差异行数、差异数量；无「件数环比」列。",
@@ -504,9 +507,9 @@ class ReportGenerator:
     SH_RETAIL = "3 零售发货 Retail"
     SH_WHOLESALE = "4 批发客户发货 Wholesale"
     SH_REQUISITION = "5 领用部门 Requisition"
-    SH_RET_STORE = "6 退货(门店) Returns"
-    SH_RET_WHOLESALE = "7 退货(批发) Wholesale"
-    SH_RET_DEPT = "8 退货(部门) Dept"
+    SH_RET_STORE = "6 退货(门店) Store Return"
+    SH_RET_WHOLESALE = "7 退货(批发) Wholesale Return"
+    SH_RET_DEPT = "8 退货(部门) Requisition Return"
 
     def _ov_ref(self, sheet_name: str, metric_key: str, period_key: str,
                 row: Optional[int] = None) -> Optional[str]:
@@ -1046,7 +1049,7 @@ class ReportGenerator:
             empty_columns: 需留空的指标 key
             show_mom: 是否在最右侧输出「件数环比 PCS MoM %」列。
                       退货类（门店/批发/部门）与配送差异 Sheet 不需要该列，传 False。
-            monthly_by_brand: 月度统计区是否按品牌分块并转置（目前「2 收货」~「8 退货(部门)」共 7 页开启）。
+            monthly_by_brand: 月度统计区是否按品牌分块并转置（目前「2 收货」~「8 退货(部门) Requisition Return」共 7 页开启）。
                       开启后需同时提供 monthly_12m_by_brand 查询：每个品牌一个独立小表，
                       A 列 = 品牌（同块相同品牌纵向合并）、B 列 = 指标 + 日均指标、
                       C~N 列 = 12 个月、O 列 = 年度合计；各品牌块之间留 1 个空白行，
@@ -1601,8 +1604,8 @@ class ReportGenerator:
             {"key": "qty", "label": "退货数量\nQty"},
         ]
         return self.add_brand_period_sheet(
-            sheet_name="6 退货(门店) Returns",
-            title="⑥ 退货-门店  Returns (Stores)",
+            sheet_name="6 退货(门店) Store Return",
+            title="⑥ 退货-门店  Store Return (Stores)",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
             subtitle_en=(
                 "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
@@ -1625,8 +1628,8 @@ class ReportGenerator:
             {"key": "qty", "label": "退货数量\nQty"},
         ]
         return self.add_brand_period_sheet(
-            sheet_name="7 退货(批发) Wholesale",
-            title="⑦ 退货-批发客户  Returns (Wholesale)",
+            sheet_name="7 退货(批发) Wholesale Return",
+            title="⑦ 退货-批发客户  Wholesale Return (Wholesale)",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
             subtitle_en=(
                 "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
@@ -1649,8 +1652,8 @@ class ReportGenerator:
             {"key": "qty", "label": "退货数量\nQty"},
         ]
         return self.add_brand_period_sheet(
-            sheet_name="8 退货(部门) Dept",
-            title="⑧ 退货-领回部门  Returns (Dept)",
+            sheet_name="8 退货(部门) Requisition Return",
+            title="⑧ 退货-领回部门  Requisition Return (Dept)",
             subtitle="按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月   ｜   月度统计（按品牌分块转置）：A列同品牌合并 · B列指标 · C~N列月份 · O列年度合计；块间留空白行，末块为全品牌小计",
             subtitle_en=(
                 "By brand · five periods: Today / This Week / Last Week / This Month / Last Month"
@@ -1666,7 +1669,7 @@ class ReportGenerator:
 
     def add_delivery_variance_sheet(self, data=None):
         """Sheet 11: 配送差异（短发 / 超发 / 全部差异 三套，各带月度转置区）"""
-        sheet_name = "11 配送差异 Delivery Variance"
+        sheet_name = "11 配送差异 Delivery Discrepancy"
         metrics = [
             {"key": "store_cnt", "label": "差异门店数\nStores"},
             {"key": "order_cnt", "label": "差异订单数\nOrders"},
@@ -1702,7 +1705,7 @@ class ReportGenerator:
 
         # ---------- 页大标题 + 口径说明（整页仅一行） ----------
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_col)
-        c = ws.cell(row=1, column=1, value="⑪ 配送差异  Delivery Variance")
+        c = ws.cell(row=1, column=1, value="⑪ 配送差异  Delivery Discrepancy")
         c.font = FONT_TITLE
         c.fill = PatternFill(start_color=COLOR_TITLE_BG,
                              end_color=COLOR_TITLE_BG, fill_type="solid")
@@ -1740,7 +1743,7 @@ class ReportGenerator:
             group_data = {k: split[k][g] for k in QUERY_KEYS}
             self.add_brand_period_sheet(
                 sheet_name=sheet_name,
-                title=f"配送差异 Delivery Variance ｜ {heading}",
+                title=f"配送差异 Delivery Discrepancy ｜ {heading}",
                 subtitle=(f"口径：{heading}   ｜   按品牌 · 五维度：今日 / 本周 / 上周 / 本月 / 上月"
                           f"   ｜   月度统计按品牌分块转置（A列 {prefix}·品牌 · B列指标 · "
                           f"C~N月份 · O年度合计；块间留空白行，末块为该类型全品牌小计）"),
@@ -2053,27 +2056,36 @@ class ReportGenerator:
     # 特殊 Sheet: 呆滞库存 Slow-moving
     # ============================================================
     def add_slow_moving_sheet(self, data=None):
-        """Sheet 11: 呆滞库存"""
+        """Sheet 10: 呆滞库存（按品牌 · 动销天数分档：SKU 数 + 库存金额）"""
         ws = self.wb.create_sheet("10 呆滞库存 Slow-moving")
-        ws.append(["呆滞库存  Slow-moving（按品牌 · 动销天数分档）"])
-        ws.merge_cells("A1:L1")
-        ws["A1"].font = FONT_TITLE
-        ws["A1"].fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
-        ws["A1"].alignment = ALIGN_CENTER
-        ws.row_dimensions[1].height = 25
 
-        # 列序（12 列）：A 品牌编码 / B 品牌名称 / C~F 四档动销 SKU 数 / G 合计
-        #                H~K 各档占比% / L 呆滞率%
-        # 说明: 按用户要求去掉原 C 列「商品品项 Sku_Count」，后续列整体左移一位。
+        # 列序（17 列）：A 品牌编码 / B 品牌名称
+        #   C~F 四档动销 SKU 数 / G 合计 SKU
+        #   H~K 四档库存金额 / L 合计金额
+        #   M~P 各档占比% / Q 呆滞率%
         headers = [
             "品牌编码\nBrand Code", "品牌名称\nBrand Name",
             "≤30天\n0-30d", "31-90天\n31-90d", "91-180天\n91-180d", ">180天\n>180d",
-            "合计\nTotal", "≤30占比%\n0-30%", "31-90占比%\n31-90%",
-            "91-180占比%\n91-180%", ">180占比%\n>180%", "呆滞率%\nSlow Rate"
+            "合计\nTotal",
+            "≤30金额\n0-30 Amt", "31-90金额\n31-90 Amt",
+            "91-180金额\n91-180 Amt", ">180金额\n>180 Amt",
+            "合计金额\nTotal Amt",
+            "≤30占比%\n0-30%", "31-90占比%\n31-90%",
+            "91-180占比%\n91-180%", ">180占比%\n>180%", "呆滞率%\nSlow Rate",
         ]
-        ws.append(headers)
-        for c, h in enumerate(headers, 1):
-            cell = ws.cell(row=2, column=c, value=h)
+        ncol = len(headers)                 # 17
+        amt_start, amt_end = 8, 12          # H~L 金额区（含合计金额）
+
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
+        c = ws.cell(row=1, column=1,
+                    value="呆滞库存  Slow-moving（按品牌 · 动销天数分档：SKU 数 + 库存金额）")
+        c.font = FONT_TITLE
+        c.fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
+        c.alignment = ALIGN_CENTER
+        ws.row_dimensions[1].height = 25
+
+        for i, h in enumerate(headers, 1):
+            cell = ws.cell(row=2, column=i, value=h)
             cell.font = FONT_HEADER
             cell.alignment = ALIGN_CENTER
             cell.fill = PatternFill(start_color=COLOR_HEADER_BG, end_color=COLOR_HEADER_BG, fill_type="solid")
@@ -2082,9 +2094,10 @@ class ReportGenerator:
         # 品牌数据（真实查询结果）
         rows = self._extract_rows(data, "slow_moving")
         start_row = 3
+        no_price_brands: List[str] = []
         if not rows:
             ws.cell(row=start_row, column=1, value="暂无呆滞库存数据")
-            ws.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=12)
+            ws.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=ncol)
             cell = ws.cell(row=start_row, column=1)
             cell.font = FONT_DATA
             cell.alignment = ALIGN_CENTER
@@ -2099,28 +2112,52 @@ class ReportGenerator:
                 bmore = float(r.get("More_Than_Aging_Bucket") or 0)
                 total = b30 + b90 + b180 + bmore
 
+                a30 = round(float(r.get("Inv_amt_30d") or 0), 2)
+                a90 = round(float(r.get("Inv_amt_90d") or 0), 2)
+                a180 = round(float(r.get("Inv_amt_180d") or 0), 2)
+                amore = round(float(r.get("Inv_amt_Other") or 0), 2)
+                amt_total = a30 + a90 + a180 + amore
+
+                # 有 SKU 但金额全为 0 → 该品牌商品在主数据里没有建议零售价（如 Hooga 1999），
+                # 金额列显示 "-"，不计入合计（SUM 忽略文本），避免误读成"库存无价值"
+                priced = amt_total > 0 or total == 0
+
                 ws.cell(row=row, column=1, value=r.get("Brand_ID"))
                 ws.cell(row=row, column=2, value=(r.get("Brand_Name") or "").strip())
-                # C~G：四档 SKU 数 + 合计（不再输出商品品项 Sku_Count 列）
+                # C~G：四档 SKU 数 + 合计
                 for i, v in enumerate([b30, b90, b180, bmore, total], start=3):
                     ws.cell(row=row, column=i, value=v).number_format = "#,##0"
-                # 各段占比 = 段数量 / 合计（合计列已左移到 G）
-                for c, src in zip(range(8, 12), range(3, 7)):
+                # H~L：四档库存金额 + 合计金额
+                for i, v in enumerate([a30, a90, a180, amore, amt_total], start=amt_start):
+                    cell = ws.cell(row=row, column=i, value=v if priced else NO_DATA)
+                    if priced:
+                        cell.number_format = "#,##0.00"
+                    else:
+                        cell.font = FONT_NODATA
+                if not priced:
+                    no_price_brands.append(str(r.get("Brand_ID")))
+
+                # 各档占比 = 该档 SKU 数 / 合计 SKU（C~F / G）
+                for c, src in zip(range(13, 17), range(3, 7)):
                     ws.cell(
                         row=row, column=c,
                         value=f"=IF($G{row}=0,0,{get_column_letter(src)}{row}/$G{row})",
                     ).number_format = "0.00%"
-                # 呆滞率 = (91-180天 + >180天) / 合计 → (E+F)/G
+                # 呆滞率 = (91-180天 + >180天) / 合计 SKU → (E+F)/G
                 ws.cell(
-                    row=row, column=12,
+                    row=row, column=17,
                     value=f"=IF($G{row}=0,0,(E{row}+F{row})/$G{row})",
                 ).number_format = "0.00%"
 
-                for c in range(1, 13):
+                for c in range(1, ncol + 1):
                     cell = ws.cell(row=row, column=c)
                     cell.font = FONT_DATA
                     cell.alignment = ALIGN_CENTER
                     cell.border = THIN_BORDER
+                # 无价格品牌：金额列在统一套用 FONT_DATA 后再置灰
+                if not priced:
+                    for c in range(amt_start, amt_end + 1):
+                        ws.cell(row=row, column=c).font = FONT_NODATA
                 row += 1
             total_row = row
 
@@ -2128,23 +2165,24 @@ class ReportGenerator:
         ws.cell(row=total_row, column=1, value="合计 Total")
         ws.merge_cells(f"A{total_row}:B{total_row}")
         if rows:
-            # C~G 列（四档 + 合计）求和
-            for c in range(3, 8):
+            # C~G（四档 SKU + 合计）、H~L（四档金额 + 合计金额）分别求和
+            for c in range(3, amt_end + 1):
                 col_letter = get_column_letter(c)
-                ws.cell(row=total_row, column=c, value=f"=SUM({col_letter}{start_row}:{col_letter}{total_row - 1})")
+                ws.cell(row=total_row, column=c,
+                        value=f"=SUM({col_letter}{start_row}:{col_letter}{total_row - 1})")
             # 合计占比按整体计算，而非各行平均
-            for c, src in zip(range(8, 12), range(3, 7)):
+            for c, src in zip(range(13, 17), range(3, 7)):
                 src_letter = get_column_letter(src)
                 ws.cell(
                     row=total_row, column=c,
                     value=f"=IF($G{total_row}=0,0,{src_letter}{total_row}/$G{total_row})",
                 ).number_format = "0.00%"
             ws.cell(
-                row=total_row, column=12,
+                row=total_row, column=17,
                 value=f"=IF($G{total_row}=0,0,(E{total_row}+F{total_row})/$G{total_row})",
             ).number_format = "0.00%"
 
-        for c in range(1, 13):
+        for c in range(1, ncol + 1):
             cell = ws.cell(row=total_row, column=c)
             cell.font = FONT_TOTAL
             cell.alignment = ALIGN_CENTER
@@ -2152,9 +2190,26 @@ class ReportGenerator:
             cell.border = THIN_BORDER
             if 3 <= c <= 7:
                 cell.number_format = "#,##0"
+            elif amt_start <= c <= amt_end:
+                cell.number_format = "#,##0.00"
 
-        for c in range(1, 13):
-            ws.column_dimensions[get_column_letter(c)].width = 14
+        # 脚注：说明金额口径与无价格品牌
+        if no_price_brands:
+            note_row = total_row + 1
+            ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=ncol)
+            c = ws.cell(
+                row=note_row, column=1,
+                value=("注：金额 = 库存数量 × 建议零售价（adviceprice）。品牌 "
+                       + " / ".join(no_price_brands)
+                       + " 的商品在商品主数据中没有建议零售价，金额列显示 - 且不计入合计。"),
+            )
+            c.font = FONT_SMALL
+            c.alignment = ALIGN_LEFT
+            ws.row_dimensions[note_row].height = 18
+
+        widths = {1: 10, 2: 16}
+        for c in range(1, ncol + 1):
+            ws.column_dimensions[get_column_letter(c)].width = widths.get(c, 14)
         ws.freeze_panes = "C3"
 
     # ============================================================

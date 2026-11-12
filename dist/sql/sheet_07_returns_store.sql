@@ -1,5 +1,5 @@
 -- ============================================================
--- Sheet: 6 退货(门店) Returns
+-- Sheet: 6 退货(门店) Store Return
 -- 数据源: iscewmsdb.dwd_return
 -- 单据类型: Document_Type = 9112000
 -- 字段映射:

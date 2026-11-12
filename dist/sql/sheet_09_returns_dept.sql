@@ -1,5 +1,5 @@
 -- ============================================================
--- Sheet: 8 退货(部门) Dept
+-- Sheet: 8 退货(部门) Requisition Return
 -- 数据源: iscewmsdb.dwd_return
 -- 单据类型: Document_Type = 9112003
 -- 字段映射:
