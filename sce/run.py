@@ -6,7 +6,7 @@
   python main.py                       常驻调度 (17 条: 13 个同步服务 + 4 个报表任务)
   python main.py --list                列出所有服务 + 报表任务 + 调度计划
   python main.py --report wms_daily     手动生成明细日报 (dd 迁入, 6 页)
-  python main.py --report wms_efficiency 手动生成作业效率报表 (dd 迁入, 4 页)
+  python main.py --report wms_efficiency 手动生成作业效率报表 (dd 迁入, 8 页)
   python main.py --wms-daily --wms-dry-run  离线样例出表 (不连库不发信)
   python main.py --wms-check          只读部署预检
   python main.py --service DWD_Outbound        手动执行单个同步服务
@@ -30,6 +30,7 @@
 import sys
 import os
 import time
+from datetime import datetime
 
 import schedule
 
@@ -64,6 +65,10 @@ from sce import config as app_config
 #       unit:  "seconds" / "minutes" / "hours"
 #       value: 数值, 例如 5 表示每 5 分钟
 #
+# 可选字段 skip_days: ["sunday", ...]  —— 命中该星期则到点直接跳过, 不出表不发信
+#   (任务仍按 daily 注册, 只是执行前判断; 支持 monday..sunday / mon..sun / 周一..周日)
+#   skip_email: true  —— 只出表不发信
+#
 # 增减任务只需在此添加/删除条目, 引擎自动按名查找 services/ 中的模块。
 # ----------------------------------------------------------------------------
 SCHEDULE_CONFIG = [
@@ -92,16 +97,53 @@ SCHEDULE_CONFIG = [
     {"service": "DWD_Pick",                    "type": "interval", "unit": "minutes", "value": 10},
 
     # ===== 报表任务 (sce.order_inventory) =====
-    # 时间沿用原 schedule.cron="0 20 * * *" / weekly.cron="0 9 * * 1"
     # 生成 Excel 并按唯一配置 config.yml 的 email 段发送邮件; 不需要发邮件时可加 "skip_email": True
     {"report": "daily",  "type": "daily",  "at": "21:30"},
     {"report": "weekly", "type": "weekly", "day": "sunday", "at": "22:00"},
 
-    # ===== wms_daily (由 Desktop/dd 迁入): 6 页明细日报 + 4 页效率报表 =====
-    # 两封独立邮件 / 两个独立附件，时间沿用原 dd 的 21:00
-    {"report": "wms_daily",      "type": "daily", "at": "08:00"},
-    {"report": "wms_efficiency", "type": "daily", "at": "21:00"},
+    # ===== wms_daily (由 Desktop/dd 迁入): 明细日报 + 效率报表 =====
+    # 两封独立邮件 / 两个独立附件; 周日仓库不作业, 两封均不发送
+    {"report": "wms_daily",      "type": "daily", "at": "08:00", "skip_days": ["sunday"]},
+    {"report": "wms_efficiency", "type": "daily", "at": "21:00", "skip_days": ["sunday"]},
 ]
+
+
+# 星期名 -> weekday() 序号 (周一=0 … 周日=6)。同时接受英文全名/三字母缩写/中文。
+_WEEKDAY_INDEX = {
+    "monday": 0, "mon": 0, "周一": 0, "星期一": 0,
+    "tuesday": 1, "tue": 1, "tues": 1, "周二": 1, "星期二": 1,
+    "wednesday": 2, "wed": 2, "周三": 2, "星期三": 2,
+    "thursday": 3, "thu": 3, "thur": 3, "thurs": 3, "周四": 3, "星期四": 3,
+    "friday": 4, "fri": 4, "周五": 4, "星期五": 4,
+    "saturday": 5, "sat": 5, "周六": 5, "星期六": 5,
+    "sunday": 6, "sun": 6, "周日": 6, "周天": 6, "星期日": 6, "星期天": 6,
+}
+_WEEKDAY_LABEL = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def parse_skip_days(raw):
+    """把 skip_days 配置解析成 weekday 序号集合; 非法值忽略并告警。"""
+    if not raw:
+        return frozenset()
+    if isinstance(raw, str):
+        raw = [raw]
+    out = set()
+    for item in raw:
+        key = str(item).strip().lower()
+        if not key:
+            continue
+        if key in _WEEKDAY_INDEX:
+            out.add(_WEEKDAY_INDEX[key])
+        else:
+            print(f"  调度: 无法识别的 skip_days 值 '{item}', 已忽略")
+    return frozenset(out)
+
+
+def current_weekday():
+    """按配置时区取当前星期 (0=周一 … 6=周日), 避免依赖机器本地时区。"""
+    from sce.timezone import resolve_tzinfo
+    tz = resolve_tzinfo(engine.TIMEZONE)
+    return (datetime.now(tz) if tz else datetime.now()).weekday()
 
 
 def run_task(task_name, task_func):
@@ -126,9 +168,16 @@ def build_job(cfg):
             return None, None
         disp_name, fn = report_jobs.REPORT_TASKS[kind]
         skip_email = bool(cfg.get("skip_email", False))
-        job = lambda _n=disp_name, _f=fn, _s=skip_email: run_task(
-            _n, lambda: _f(skip_email=_s)
-        )
+        skip_idx = parse_skip_days(cfg.get("skip_days"))
+
+        def job(_n=disp_name, _f=fn, _s=skip_email, _skip=skip_idx):
+            # skip_days: 到点仍在 schedule 里触发, 但命中星期则直接跳过 (不出表不发信)
+            today = current_weekday()
+            if today in _skip:
+                print(f"跳过任务: {_n}（今天{_WEEKDAY_LABEL[today]}，配置为不发送）")
+                return
+            run_task(_n, lambda: _f(skip_email=_s))
+
         return f"{disp_name} (报表)", job
 
     svc_name = cfg.get("service")
@@ -142,12 +191,18 @@ def schedule_text(cfg):
     """把调度规则格式化成可读文本 (用于 --list / 启动日志)。"""
     stype = cfg.get("type", "daily")
     if stype == "daily":
-        return f"每天 {cfg.get('at', '?')}"
-    if stype == "weekly":
-        return f"每周{cfg.get('day', 'monday')} {cfg.get('at', '?')}"
-    if stype == "interval":
-        return f"每 {cfg.get('value', 1)} {cfg.get('unit', 'minutes')}"
-    return f"未知类型 {stype}"
+        text = f"每天 {cfg.get('at', '?')}"
+    elif stype == "weekly":
+        text = f"每周{cfg.get('day', 'monday')} {cfg.get('at', '?')}"
+    elif stype == "interval":
+        text = f"每 {cfg.get('value', 1)} {cfg.get('unit', 'minutes')}"
+    else:
+        text = f"未知类型 {stype}"
+
+    skip_idx = parse_skip_days(cfg.get("skip_days"))
+    if skip_idx:
+        text += "（" + "、".join(_WEEKDAY_LABEL[i] for i in sorted(skip_idx)) + "不发送）"
+    return text
 
 
 def setup_schedule():

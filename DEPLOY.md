@@ -221,16 +221,17 @@ pip install -r requirements.txt
 
 全部在 `sce/run.py::SCHEDULE_CONFIG`，**改调度不需要改服务或报表模块**。
 
-| 任务                      | 规则  | 时间     |
-| ----------------------- | --- | ------ |
-| `DWD_Outbound`          | 每日  | 08:32  |
-| 其余 12 个同步服务             | 间隔  | 每 5 分钟 |
-| `daily`（日报，当前 16 页）     | 每日  | 20:00  |
-| `weekly`（独立周报）          | 每周一 | 09:00  |
-| `wms_daily`（6 页明细）      | 每日  | 21:00  |
-| `wms_efficiency`（8 页效率） | 每日  | 21:00  |
+| 任务                      | 规则    | 时间                |
+| ----------------------- | ----- | ----------------- |
+| 13 个同步服务               | 间隔    | 每 5 分钟（`DWD_Pick` 每 10 分钟） |
+| `daily`（日报，15 个业务页 + 说明 + 总览） | 每日    | 21:30             |
+| `weekly`（独立周报）          | 每周日   | 22:00             |
+| `wms_daily`（明细日报）       | 每日    | 08:00（**周日不发送**）  |
+| `wms_efficiency`（效率报表）  | 每日    | 21:00（**周日不发送**）  |
 
-12 个间隔服务：`DWD_Outbound_Dept`、`DWD_Outbound_Whole`、`DWD_Outbound_Retail_Way`、`DWD_Outbound_Whole_Way`、`DWD_Outbound_Dept_Way`、`DWD_Return_Retail`、`DWD_Return_WholeSale`、`DWD_Return_Dept`、`DWD_Discrepancy`、`DWD_Discrepancy_Outbound`、`DWD_Inbount`、`DWD_Pick`。
+「周日不发送」由条目字段 `skip_days: ["sunday"]` 控制：任务仍按 `daily` 注册，到点先判星期，
+命中则打印 `跳过任务: ...` 直接返回，**不出表也不发信**。该字段同时接受
+`sunday` / `sun` / `周日` 等写法，也可写成 `["sunday", "saturday"]` 跳过多个星期。
 
 ---
 
