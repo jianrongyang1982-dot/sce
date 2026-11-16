@@ -102,25 +102,42 @@ THIN_BORDER = Border(
 )
 
 
-def last_week_range(base) -> tuple:
+def weekly_range(base) -> tuple:
     """
-    由基准日推算「上周一 ~ 上周日」。
+    由基准日推算周报的统计区间「周一 ~ 周日」。
 
-    与 QueryBuilder 的 {{LAST_WEEK_START}} / {{LAST_WEEK_END}} 同口径，
-    周报 SQL、Excel 标题、邮件主题三处必须一致，故统一走这个函数。
+    口径（2026-11-16 按业务方要求调整）：
+      - **基准日是周日**：取当天所在的这一周（本周一 ~ 本周日）。
+        周报固定在周日 22:00 发送，此时本周正好走完，取本周才是"刚结束的一周"。
+      - **其它日子**：取上一个完整周（上周一 ~ 上周日），
+        因为本周还没走完，统计出来是残缺的。
+
+    与 QueryBuilder 的 {{WEEKLY_START}} / {{WEEKLY_END}} 必须完全同口径，
+    周报 SQL、Excel 标题、邮件主题/正文三处都从这里取，故统一走这个函数。
+
+    注意：不要复用日报的 {{LAST_WEEK_START}} / {{LAST_WEEK_END}} ——
+    那是"运行日所在周的上一周"，日报 4~12 页的 WoW「上周」对比列依赖它，
+    两者在周日会得出不同结果（LAST_WEEK = 上上周）。
 
     Args:
         base: date 或 datetime；为 None 时取当天
 
     Returns:
-        (上周一, 上周日) 均为 date
+        (周一, 周日) 均为 date
     """
     if base is None:
         base = datetime.now()
     if isinstance(base, datetime):
         base = base.date()
-    start = base - timedelta(days=base.weekday() + 7)
+    if base.weekday() == 6:                      # 周日：本周一 ~ 本周日
+        start = base - timedelta(days=6)
+        return start, base
+    start = base - timedelta(days=base.weekday() + 7)   # 其它日子：上一个完整周
     return start, start + timedelta(days=6)
+
+
+# 兼容旧名：历史上叫 last_week_range，语义已随上面的口径调整。
+last_week_range = weekly_range
 
 
 class ReportGenerator:
@@ -130,6 +147,9 @@ class ReportGenerator:
         self.output_dir = output_dir
         self.config = config
         self.wb = None
+        # 周报统计区间 (date, date)。由 main 从 QueryBuilder 的 WEEKLY_START/END 传入，
+        # 保证 Excel 标题与 SQL 过滤条件同源；None 时按 weekly_range(report_date) 兜底。
+        self._week_range: Optional[tuple] = None
         # 各明细 Sheet 的布局元数据：sheet_name -> {total_row, brand_rows, period_start, metrics}
         # 供「汇总总览」跨表引用公式使用
         self._sheet_meta: Dict[str, Dict[str, Any]] = {}
@@ -3179,7 +3199,8 @@ class ReportGenerator:
 
         以前 SQL 写死 ownerid='W01'，只出一页；现在 SQL 按 Owner_ID 分组返回，
         这里按 Owner_ID 拆成多个 sheet（W01 / W02 / W03 / W04 / W90 …）。
-        数据范围固定为「上周一 ~ 上周日」，与 SQL 里的 {{LAST_WEEK_START}} 同口径。
+        数据范围由 {{WEEKLY_START}} ~ {{WEEKLY_END}} 决定（周日跑 = 本周一~本周日），
+        标题里显示的区间与 SQL 过滤条件同源，见 weekly_range()。
         """
         d = data if isinstance(data, dict) else {}
         owners = self.weekly_owners(d)
@@ -3203,8 +3224,9 @@ class ReportGenerator:
         """
         ws = self.wb.create_sheet(self._weekly_sheet_name(index, owner_id or "无数据"))
 
-        # ---------- 上周一 ~ 上周日 ----------
-        week_start, week_end = last_week_range(self.report_date)
+        # ---------- 统计区间：周一 ~ 周日 ----------
+        # 优先用 main 传入的区间（与 SQL 的 WEEKLY_START/END 同源），否则按基准日推算
+        week_start, week_end = self._week_range or weekly_range(self.report_date)
         days = [week_start + timedelta(days=i) for i in range(7)]
 
         # ---------- 取数（只取当前货主的行）----------
@@ -3513,6 +3535,7 @@ class ReportGenerator:
         sheet_data_map: Optional[Dict] = None,
         report_date=None,
         filename_template: Optional[str] = None,
+        week_range: Optional[tuple] = None,
     ) -> str:
         """
         生成**独立**的周报 Excel（工作簿里只有「每周作业监控」，按货主各一页）。
@@ -3522,8 +3545,10 @@ class ReportGenerator:
 
         Args:
             sheet_data_map: {"weekly_ops": {"receiving_daily": [...], ...}}
-            report_date: 报表基准日，周区间由它推算（上周一 ~ 上周日）
+            report_date: 报表基准日（用于文件名 {date}）
             filename_template: 文件名模板，含 {date} 占位符（基准日 YYYYMMDD）
+            week_range: (周一, 周日)；应传 QueryBuilder 的 WEEKLY_START/END，
+                保证标题区间与 SQL 过滤条件完全一致。None 时按基准日推算
 
         Returns:
             生成的 Excel 文件路径
@@ -3531,6 +3556,7 @@ class ReportGenerator:
         self.create_workbook()
         data_map = sheet_data_map or {}
         self.report_date = report_date or datetime.now()
+        self._week_range = week_range
 
         self.add_weekly_ops_sheets(data_map.get("weekly_ops"))
         self.wb.active = 0

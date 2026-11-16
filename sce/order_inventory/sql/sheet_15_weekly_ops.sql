@@ -1,6 +1,7 @@
 -- ============================================================
 -- Sheet: 14-x 每周作业监控 Weekly Operations Monitoring（按货主分页）
--- 数据范围: 上周一 ~ 上周日（{{LAST_WEEK_START}} ~ {{LAST_WEEK_END}}）
+-- 数据范围: 周报区间（{{WEEKLY_START}} ~ {{WEEKLY_END}}，周一~周日）
+--   周日执行 -> 本周一 ~ 本周日；其它日子 -> 上一个完整周
 -- 版式: 行 = 周一~周日 + Total，列 = 入库收货 / 入库上架 / 拣货(行/件) / 出库 / 考勤
 -- ------------------------------------------------------------
 -- 【重要】不再固定 ownerid = 'W01'
@@ -74,8 +75,8 @@ FROM (
         ) t4
             ON t1.entid = t4.entid AND t1.shopid = t4.shopid AND t1.sheetid = t4.importsumno
         WHERE T1.FLAG >= 1
-            AND DATE(t3.sheetdate) >= {{LAST_WEEK_START}}
-            AND DATE(t3.sheetdate) <= {{LAST_WEEK_END}}
+            AND DATE(t3.sheetdate) >= {{WEEKLY_START}}
+            AND DATE(t3.sheetdate) <= {{WEEKLY_END}}
     ) t
     GROUP BY ownerid, containerno, sheetid, checksumno
 ) x
@@ -93,8 +94,8 @@ FROM iminstock t1
 INNER JOIN iminstockitem t2
     ON t1.entid = t2.entid AND t1.shopid = t2.shopid AND t1.sheetid = t2.sheetid
 WHERE t2.flag = 13
-  AND DATE(t2.operatedate) >= {{LAST_WEEK_START}}
-  AND DATE(t2.operatedate) <= {{LAST_WEEK_END}}
+  AND DATE(t2.operatedate) >= {{WEEKLY_START}}
+  AND DATE(t2.operatedate) <= {{WEEKLY_END}}
 GROUP BY t2.ownerid, DATE(t2.operatedate)
 ORDER BY Owner_ID, Putaway_Date;
 
@@ -112,8 +113,8 @@ FROM omexpsum t1
 INNER JOIN omoutstocksitem t2
     ON t1.entid = t2.entid AND t1.sheetid = t2.locateno
 WHERE t1.flag = 100
-  AND t1.sheetdate >= {{LAST_WEEK_START}}
-  AND t1.sheetdate <= {{LAST_WEEK_END}}
+  AND t1.sheetdate >= {{WEEKLY_START}}
+  AND t1.sheetdate <= {{WEEKLY_END}}
 GROUP BY t2.ownerid, t1.sheetdate
 ORDER BY Owner_ID, Document_Date;
 
@@ -128,8 +129,8 @@ SELECT
 FROM omdeliver t1
 INNER JOIN omdeliveritem t2
     ON t1.entid = t2.entid AND t1.sheetid = t2.sheetid
-WHERE t1.sheetdate >= {{LAST_WEEK_START}}
-  AND t1.sheetdate <= {{LAST_WEEK_END}}
+WHERE t1.sheetdate >= {{WEEKLY_START}}
+  AND t1.sheetdate <= {{WEEKLY_END}}
   AND t1.sheettype NOT IN ('9123008')
 GROUP BY t1.ownerid, t1.sheetdate
 ORDER BY Owner_ID, Document_Date;
@@ -167,8 +168,8 @@ FROM (
     ) t4
         ON t1.entid = t4.entid AND t1.shopid = t4.shopid AND t1.sheetid = t4.importsumno
     WHERE t1.flag >= 1
-      AND DATE(t3.sheetdate) >= {{LAST_WEEK_START}}
-      AND DATE(t3.sheetdate) <= {{LAST_WEEK_END}}
+      AND DATE(t3.sheetdate) >= {{WEEKLY_START}}
+      AND DATE(t3.sheetdate) <= {{WEEKLY_END}}
     GROUP BY t1.ownerid, t1.sheetid
 ) x
 GROUP BY x.Owner_ID
@@ -185,8 +186,8 @@ FROM iminstock t1
 INNER JOIN iminstockitem t2
     ON t1.entid = t2.entid AND t1.shopid = t2.shopid AND t1.sheetid = t2.sheetid
 WHERE t2.flag = 13
-  AND DATE(t2.operatedate) >= {{LAST_WEEK_START}}
-  AND DATE(t2.operatedate) <= {{LAST_WEEK_END}}
+  AND DATE(t2.operatedate) >= {{WEEKLY_START}}
+  AND DATE(t2.operatedate) <= {{WEEKLY_END}}
 GROUP BY t2.ownerid
 ORDER BY t2.ownerid;
 
@@ -201,8 +202,8 @@ SELECT
 FROM omdeliver t1
 INNER JOIN omdeliveritem t2
     ON t1.entid = t2.entid AND t1.sheetid = t2.sheetid
-WHERE t1.sheetdate >= {{LAST_WEEK_START}}
-  AND t1.sheetdate <= {{LAST_WEEK_END}}
+WHERE t1.sheetdate >= {{WEEKLY_START}}
+  AND t1.sheetdate <= {{WEEKLY_END}}
   AND t1.sheettype NOT IN ('9123008')
 GROUP BY t1.ownerid
 ORDER BY t1.ownerid;
@@ -225,7 +226,7 @@ WHERE Document_Type IN ('9123000', '9123008')
   AND Flag = 100
   AND Category_No NOT IN ('201', '202', '103', '118', '120', '507')
   AND Owner_ID IS NOT NULL
-  AND Sheet_Date >= {{LAST_WEEK_START}}
-  AND Sheet_Date <= {{LAST_WEEK_END}}
+  AND Sheet_Date >= {{WEEKLY_START}}
+  AND Sheet_Date <= {{WEEKLY_END}}
 GROUP BY Owner_ID
 ORDER BY Owner_ID;

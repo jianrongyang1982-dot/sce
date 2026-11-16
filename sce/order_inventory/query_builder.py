@@ -61,6 +61,18 @@ class QueryBuilder:
         last_week_start = this_week_start - timedelta(days=7)
         last_week_end = this_week_start - timedelta(days=1)
 
+        # 周报统计区间（与 report_generator.weekly_range 严格同口径）：
+        #   基准日是周日 -> 本周一 ~ 本周日（周报固定在周日 22:00 发送，本周刚好走完）
+        #   其它日子   -> 上一个完整周（上周一 ~ 上周日）
+        # 单列 WEEKLY_* 而不复用 LAST_WEEK_*：日报 4~12 页的 WoW「上周」列依赖
+        # LAST_WEEK，两者在周日会差一周，混用会把日报的对比列改错。
+        if today.weekday() == 6:
+            weekly_start = today - timedelta(days=6)
+            weekly_end = today
+        else:
+            weekly_start = today - timedelta(days=today.weekday() + 7)
+            weekly_end = weekly_start + timedelta(days=6)
+
         # 本月
         this_month_start = today.replace(day=1)
         this_month_end = today_end
@@ -95,6 +107,8 @@ class QueryBuilder:
             "THIS_WEEK_END": this_week_end.strftime("%Y-%m-%d"),
             "LAST_WEEK_START": last_week_start.strftime("%Y-%m-%d"),
             "LAST_WEEK_END": last_week_end.strftime("%Y-%m-%d"),
+            "WEEKLY_START": weekly_start.strftime("%Y-%m-%d"),
+            "WEEKLY_END": weekly_end.strftime("%Y-%m-%d"),
             "THIS_MONTH_START": this_month_start.strftime("%Y-%m-%d"),
             "THIS_MONTH_END": this_month_end.strftime("%Y-%m-%d"),
             "LAST_MONTH_START": last_month_start.strftime("%Y-%m-%d"),

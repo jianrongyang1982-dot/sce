@@ -325,7 +325,8 @@ sheets:
     sql_file: "sheet_15_weekly_ops.sql"
     type: weekly_ops
     table: "imimportsum/imchecksum/iminstock/omexpsum/omdeliver"
-    # 说明: 数据范围固定为「上周一 ~ 上周日」（{{LAST_WEEK_START}} ~ {{LAST_WEEK_END}}）
+    # 说明: 数据范围 = 周报区间（{{WEEKLY_START}} ~ {{WEEKLY_END}}）
+    #       周日执行 -> 本周一 ~ 本周日；其它日子 -> 上一个完整周
     #       行 = 周一~周日 + Total，列 = 入库收货 / 入库上架 / 拣货(行·件) / 出库 / 考勤
     #       一个 SQL 文件内含 4 个 @query：
     #         receiving_daily  入库收货（按收货日）
@@ -338,9 +339,18 @@ sheets:
 # 周报是**单独的一个 Excel**（工作簿里只有「每周作业监控」一页）和**单独一封邮件**，
 # 与日报完全解耦：各自跑各自的 SQL、各自的文件名、各自的主题、各自的收件人。
 weekly:
-  # 是否参与定时调度（关掉则只保留日报，但手工 --weekly / GUI 仍可生成）
+  # [已废弃] enabled / cron 不再被读取（APScheduler 时期遗留字段）。
+  # 周报是否参与定时调度、几点执行，全部由 sce/run.py::SCHEDULE_CONFIG 决定
+  # （当前：{"report": "weekly", "type": "weekly", "day": "sunday", "at": "22:00"}）。
+  #
+  # 周期口径（{{WEEKLY_START}} ~ {{WEEKLY_END}}，见 report_generator.weekly_range）：
+  #   周日执行 -> 本周一 ~ 本周日（周报固定在周日 22:00 发送，本周刚好走完）
+  #   其它日子 -> 上一个完整周（上周一 ~ 上周日）
+  #   例：11-15(周日) 发出 -> 2026-11-09 ~ 2026-11-15
+  # 注意：周报用独立的 WEEKLY_* 占位符，不复用日报的 LAST_WEEK_*。
+  #   LAST_WEEK_* 是「运行日所在周的上一周」，日报 4~12 页的 WoW「上周」对比列依赖它；
+  #   两者在周日会差一周，混用会让周报退回「滞后一周」或把日报对比列改错。
   enabled: true
-  # 每周一 09:00 执行（上周一~周日的数据此时已齐）
   cron: "0 9 * * 1"
   # 文件名模板，{date} = 报表基准日 YYYYMMDD（不是周区间）
   filename_template: "Weekly_WH_Ops_Report_{date}.xlsx"
@@ -362,7 +372,9 @@ weekly:
 # ---------- 调度配置 ----------
 schedule:
   enabled: true
-  # Cron 表达式: 每天 20:00 执行（晚上 8 点）—— 日报
+  # [已废弃] cron / run_on_start 不再被读取，实际调度见 sce/run.py::SCHEDULE_CONFIG
+  # （daily 21:30 / weekly 周日 22:00 / wms_daily 08:00 / wms_efficiency 21:00，
+  #  其中两封 wms 报表 skip_days=["sunday"] 周日不发送）
   cron: "0 20 * * *"
   # 时区（须与顶层 timezone 一致；Asia/Muscat = GMT+4）
   timezone: "Asia/Muscat"

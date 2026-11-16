@@ -60,7 +60,7 @@ from sce.order_inventory.db_client import DBClient
 from sce.order_inventory.mail_body import build_daily_mail_body
 from sce.order_inventory.mail_sender import MailSender
 from sce.order_inventory.query_builder import QueryBuilder
-from sce.order_inventory.report_generator import ReportGenerator, last_week_range
+from sce.order_inventory.report_generator import ReportGenerator
 from sce.order_inventory.weekly_mail import build_weekly_mail_body
 
 # 注意: 不再顶层导入任何调度器 (原 src/scheduler.py 基于 APScheduler, 已删除)。
@@ -219,13 +219,16 @@ def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
         query_builder = QueryBuilder(today_scope=today_scope, base_date=base_date, tz_name=app_tz)
         date_params = query_builder.get_date_params()
         logger.info(
-            f"Business timezone: {app_tz} | Last week: "
-            f"{date_params['LAST_WEEK_START']} ~ {date_params['LAST_WEEK_END']}"
+            f"Business timezone: {app_tz} | Weekly range: "
+            f"{date_params['WEEKLY_START']} ~ {date_params['WEEKLY_END']}"
         )
 
         report_date_str = date_params["TODAY_DATE"]
         report_date_obj = datetime.strptime(report_date_str, "%Y-%m-%d").date()
-        week_start, week_end = last_week_range(report_date_obj)
+        # 周报区间只从 WEEKLY_* 取：SQL 过滤、Excel 标题、邮件主题/正文三处同源，
+        # 避免出现「标题写 11-02~11-08、数据却是 11-09~11-15」这类错位。
+        week_start = datetime.strptime(date_params["WEEKLY_START"], "%Y-%m-%d").date()
+        week_end = datetime.strptime(date_params["WEEKLY_END"], "%Y-%m-%d").date()
 
         # 3. 只执行周报那一页的 SQL
         sql_dir = _abs("sql")
@@ -246,6 +249,7 @@ def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
             sheet_data_map=sheet_data_map,
             report_date=report_date_obj,
             filename_template=weekly_config.get("filename_template"),
+            week_range=(week_start, week_end),
         )
         logger.info(f"Weekly Excel generated: {excel_path}")
 
