@@ -256,7 +256,9 @@ def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
         # 5. 发送周报邮件（独立主题 + 独立正文 + 独立收件人，可覆盖）
         email_config = dict(config.get("email", {}) or {})
         to_list = weekly_config.get("to") or email_config.get("to")
-        cc_list = weekly_config.get("cc", email_config.get("cc", []))
+        # 用 or 而不是 dict.get(default)：weekly.cc 在配置里是显式的空列表，
+        # get() 会返回 []，导致顶层 email.cc 永远不生效（周报没有抄送）。
+        cc_list = weekly_config.get("cc") or email_config.get("cc", [])
 
         if skip_email:
             logger.info("Skip email (--no-email). Weekly Excel path: %s", excel_path)

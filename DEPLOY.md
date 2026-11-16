@@ -116,11 +116,25 @@ D:\WestlakeGroup\code\Project\
 | ------------------------------ | ----------------------------------------------------- |
 | `timezone`                     | 业务时区 `Asia/Muscat`（日志时间戳、报表基准日）                       |
 | `database`                     | OceanBase / MySQL 连接（含 `session_time_zone: "+04:00"`） |
-| `email`                        | 发信通道（`provider` + `smtp_*` / `gmail` 回退）、发件人、收件人、主题模板（**全项目唯一来源**）        |
+| `email`                        | 发信通道（`provider` + `smtp_*` / `gmail` 回退）、发件人、收件人、抄送、主题模板（**全项目唯一来源**）        |
 | `report` / `sheets` / `weekly` | 日报 / 周报配置（`sheets` 共 15 项）                            |
 | `schedule`                     | 历史参考，实际调度以 `sce/run.py` 为准                            |
 | `logging`                      | 唯一日志配置（级别、格式、轮转；主日志与 `sql_error.log` 共用同一组轮转参数）       |
 | `wms_daily`                    | 6+8 页子系统专有参数（含 `efficiency` 子段）                       |
+
+四封报表邮件的收件人 / 抄送取值（子段留空即回退到顶层 `email`）：
+
+| 邮件 | To | Cc |
+| --- | --- | --- |
+| 15 页日报 | `email.to` | `email.cc` |
+| 周报 | `weekly.to` → 空则 `email.to` | `weekly.cc` → 空则 `email.cc` |
+| WMS 明细日报 | `wms_daily.mail.to` → 空则 `email.to` | `wms_daily.mail.cc` → 空则 `email.cc` |
+| WMS 效率报表 | `wms_daily.efficiency.mail.to` → 空则 `email.to` | 同左，回退 `email.cc` |
+
+当前 `email.cc` = `itd@mumuso.ae`（Rocky）+ `wmsp.manager@mumuso.ae`（Yang Jianrong）。
+注意两点：
+- 周报的 cc 回退用 `or` 判断 —— `weekly.cc: []` 是**显式空列表**，用 `dict.get(key, default)` 会拿到 `[]` 而不回退，导致周报没有抄送（已修）。
+- 同一地址不要同时出现在 `to` 和 `cc`，客户端虽会去重，但 `wmsp.manager` 现在只作抄送。
 
 `wms_daily.efficiency` 的统计区间（2026-11-04 起改为「滚动一个月、含当天」）：
 
