@@ -325,13 +325,15 @@ class ReportGenerator:
              "Each of the 7 storage locations has SKU Count / Qty / Amount columns, plus total Qty and total "
              "Amount. Locations are extensible (insert 3 columns before the total column)."),
             ("⑩ 呆滞库存 Slow-moving", "10. Slow-moving stock",
-             "按品牌分行，4 档动销天数（≤30 / 31-90 / 91-180 / >180）：每档 SKU 数与其库存金额相邻排列"
-             "（0-30d SKU → 0-30 Amt → 31-90d SKU → 31-90 Amt → …），其后为合计 SKU / 合计金额、"
-             "各档占比% 与呆滞率；呆滞率 =（91-180 + >180）÷ 合计 SKU（不再单列商品品项 Sku_Count）。"
+             "按品牌分行，4 档动销天数（≤30 / 31-90 / 91-180 / >180）。表头为两级合并："
+             "第一级为库龄档（0-30d / 31-90d / 91-180d / >180d / 合计 / 各档占比%），"
+             "第二级为该档的 SKU 数 / 金额 Amt；其后为合计 SKU / 合计金额、各档占比% 与呆滞率。"
+             "呆滞率 =（91-180 + >180）÷ 合计 SKU（不再单列商品品项 Sku_Count）。"
              "金额 = 库存数量 × 建议零售价（adviceprice）；品牌在商品主数据中无建议零售价时金额显示 - 且不计入合计。",
-             "One row per brand, 4 aging buckets (<=30 / 31-90 / 91-180 / >180 days): each bucket's SKU count "
-             "is immediately followed by that bucket's stock amount (0-30d SKU, 0-30 Amt, 31-90d SKU, "
-             "31-90 Amt, ...), then total SKU / total amount, each bucket share (%) and the slow-moving rate "
+             "One row per brand, 4 aging buckets (<=30 / 31-90 / 91-180 / >180 days). The header is "
+             "two-level merged: the first level is the aging bucket (0-30d / 31-90d / 91-180d / >180d / "
+             "Total / Bucket Share%), the second level is SKU count and amount (Amt) for that bucket; "
+             "then total SKU / total amount, each bucket share (%) and the slow-moving rate "
              "((91-180 + >180) / total SKU). Sku_Count is no longer listed separately. "
              "Amount = stock qty x advice price; brands with no advice price in the item master show - and "
              "are excluded from the total."),
@@ -2089,17 +2091,31 @@ class ReportGenerator:
         #   I >180天 SKU   / J >180金额
         #   K 合计 SKU     / L 合计金额
         #   M~P 各档占比%  / Q 呆滞率%
-        headers = [
-            "品牌编码\nBrand Code", "品牌名称\nBrand Name",
-            "≤30天 SKU\n0-30d SKU", "≤30金额\n0-30 Amt",
-            "31-90天 SKU\n31-90d SKU", "31-90金额\n31-90 Amt",
-            "91-180天 SKU\n91-180d SKU", "91-180金额\n91-180 Amt",
-            ">180天 SKU\n>180d SKU", ">180金额\n>180 Amt",
-            "合计 SKU\nTotal SKU", "合计金额\nTotal Amt",
-            "≤30占比%\n0-30%", "31-90占比%\n31-90%",
-            "91-180占比%\n91-180%", ">180占比%\n>180%", "呆滞率%\nSlow Rate",
-        ]
-        ncol = len(headers)                 # 17
+        #
+        # 两级合并表头（与邮件正文一致）：
+        #   行 2 分组：「≤30天 0-30d」横向合并 C:D、「合计 Total」合并 K:L，
+        #              「各档占比%」合并 M:P；品牌列与呆滞率列纵向合并 行2:行3
+        #   行 3 子列：SKU / 金额 Amt，占比四档
+        GROUP_HEADERS = (
+            (1, 1, "品牌编码\nBrand Code"),
+            (2, 2, "品牌名称\nBrand Name"),
+            (3, 4, "≤30天\n0-30d"),
+            (5, 6, "31-90天\n31-90d"),
+            (7, 8, "91-180天\n91-180d"),
+            (9, 10, ">180天\n>180d"),
+            (11, 12, "合计\nTotal"),
+            (13, 16, "各档占比%\nBucket Share%"),
+            (17, 17, "呆滞率%\nSlow Rate"),
+        )
+        SUB_HEADERS = {
+            3: "SKU数\nSKU", 4: "金额\nAmt",
+            5: "SKU数\nSKU", 6: "金额\nAmt",
+            7: "SKU数\nSKU", 8: "金额\nAmt",
+            9: "SKU数\nSKU", 10: "金额\nAmt",
+            11: "SKU数\nSKU", 12: "金额\nAmt",
+            13: "≤30%", 14: "31-90%", 15: "91-180%", 16: ">180%",
+        }
+        ncol = 17
         SKU_COLS = (3, 5, 7, 9)             # 四档 SKU 所在列
         AMT_COLS = (4, 6, 8, 10)            # 四档金额所在列（与 SKU 一一相邻）
         COL_TOTAL_SKU, COL_TOTAL_AMT = 11, 12
@@ -2114,16 +2130,33 @@ class ReportGenerator:
         c.alignment = ALIGN_CENTER
         ws.row_dimensions[1].height = 25
 
-        for i, h in enumerate(headers, 1):
-            cell = ws.cell(row=2, column=i, value=h)
-            cell.font = FONT_HEADER
-            cell.alignment = ALIGN_CENTER
-            cell.fill = PatternFill(start_color=COLOR_HEADER_BG, end_color=COLOR_HEADER_BG, fill_type="solid")
-            cell.border = THIN_BORDER
+        # 两级表头：先合并、再统一套样式（merge_cells 会重置被合并格的样式，
+        # 若先设样式后合并，C2:D2 的右半格会丢边框，出现缺口）
+        for c1, c2, text in GROUP_HEADERS:
+            if c1 == c2:
+                # 单列组：纵向合并 行2:行3
+                ws.merge_cells(start_row=2, start_column=c1, end_row=3, end_column=c1)
+            else:
+                ws.merge_cells(start_row=2, start_column=c1, end_row=2, end_column=c2)
+            ws.cell(row=2, column=c1, value=text)
+
+        for col, text in SUB_HEADERS.items():
+            ws.cell(row=3, column=col, value=text)
+
+        for r, bg in ((2, COLOR_HEADER_BG), (3, "D9E2F3")):
+            for col in range(1, ncol + 1):
+                cell = ws.cell(row=r, column=col)
+                cell.font = FONT_HEADER
+                cell.alignment = ALIGN_CENTER
+                cell.fill = PatternFill(start_color=bg, end_color=bg, fill_type="solid")
+                cell.border = THIN_BORDER
+
+        ws.row_dimensions[2].height = 22
+        ws.row_dimensions[3].height = 26
 
         # 品牌数据（真实查询结果）
         rows = self._extract_rows(data, "slow_moving")
-        start_row = 3
+        start_row = 4
         no_price_brands: List[str] = []
         if not rows:
             ws.cell(row=start_row, column=1, value="暂无呆滞库存数据")
@@ -2257,7 +2290,7 @@ class ReportGenerator:
             widths[c] = 11
         for c in range(1, ncol + 1):
             ws.column_dimensions[get_column_letter(c)].width = widths.get(c, 14)
-        ws.freeze_panes = "C3"
+        ws.freeze_panes = "C4"
 
     # ============================================================
     # Sheet: 1 集装箱跟踪 Container Tracking
