@@ -15,8 +15,8 @@
     3. Delivery Fulfillment Rate -> 「14 品牌配送满足率分析 Brand Fill Rate」
     4. Delivery Discrepancy Rate -> 「11 配送差异 Delivery Discrepancy」的「差异行数 品牌×月份」块
     5. Inventory Management      -> 5.1「9 库存 Inventory」仅 000000 存货地（含该存货地内的 SKU 数）；
-                                    5.2「10 呆滞库存 Slow-moving」四档 SKU 数 + 呆滞率，
-                                        另附四档库存金额表（数量 × 建议零售价）
+                                    5.2「10 呆滞库存 Slow-moving」四档 SKU 数 + 库存金额同表并列
+                                        （每档下分 SKU / Amt 两个子列）+ 呆滞率
 
 设计约束:
     - 只读 data_map（各页 SQL 的原始行），不重新查库、不解析 Excel 公式，
@@ -148,16 +148,33 @@ def _month_window(report_date: Optional[date], n: int = 12) -> List[str]:
 # 表格渲染
 # ---------------------------------------------------------------------------
 def _table(headers: Sequence[str], rows: Iterable[Sequence[Tuple[str, str]]],
-           total_row: Optional[Sequence[Tuple[str, str]]] = None) -> str:
+           total_row: Optional[Sequence[Tuple[str, str]]] = None,
+           header_rows: Optional[Sequence[Sequence[Tuple[str, int, int]]]] = None) -> str:
     """
-    headers: 表头文字
+    headers: 表头文字（单行）
     rows:    每行是 [(单元格 HTML 文本, 单元格样式), ...]
     total_row: 合计行（同格式，自动加黄底加粗）
+    header_rows: 多行表头，优先于 headers。每行是 [(文字, colspan, rowspan), ...]，
+                 用于「0-30d / 31-90d …」下再分 SKU / Amt 两子列的合并表头。
     """
-    parts = [f'<table style="{_TABLE}">', "<thead><tr>"]
-    for h in headers:
-        parts.append(f'<th style="{_TH}">{h}</th>')
-    parts.append("</tr></thead><tbody>")
+    parts = [f'<table style="{_TABLE}">', "<thead>"]
+    if header_rows:
+        for hr in header_rows:
+            parts.append("<tr>")
+            for text, colspan, rowspan in hr:
+                attr = ""
+                if colspan and colspan > 1:
+                    attr += f' colspan="{colspan}"'
+                if rowspan and rowspan > 1:
+                    attr += f' rowspan="{rowspan}"'
+                parts.append(f'<th{attr} style="{_TH}">{text}</th>')
+            parts.append("</tr>")
+    else:
+        parts.append("<tr>")
+        for h in headers:
+            parts.append(f'<th style="{_TH}">{h}</th>')
+        parts.append("</tr>")
+    parts.append("</thead><tbody>")
     for r in rows:
         parts.append("<tr>")
         for text, style in r:
@@ -561,21 +578,25 @@ def _section_inventory(data_map: Dict) -> Tuple[str, str]:
 
 
 def _section_slow_moving(data_map: Dict) -> Tuple[str, str]:
-    """5.2 呆滞库存：按品牌四档动销 SKU 数 + 呆滞率，并附四档库存金额表。
+    """5.2 呆滞库存：按品牌四档动销 SKU 数 + 库存金额（同表并列）+ 呆滞率。
 
-    金额口径与附件页「10 呆滞库存 Slow-moving」H~L 列一致：
-    库存数量 × 建议零售价（v_goods.adviceprice）。
+    每档下分 SKU / Amt 两个子列（两行合并表头），一张表看全，
+    与附件页「10 呆滞库存 Slow-moving」C~G（SKU）与 H~L（金额）同源。
+    金额 = 库存数量 × 建议零售价（v_goods.adviceprice）。
     有 SKU 但金额全为 0 的品牌（主数据无建议零售价，如 Hooga 1999）
     金额显示 "-" 且不计入合计，避免误读成「库存无价值」。
     """
     rows = _rows(data_map, "slow_moving", "slow_moving")
-    sku_headers = ["Brand", "0-30d", "31-90d", "91-180d", ">180d", "Total", "Slow Rate"]
-    amt_headers = ["Brand", "0-30d Amt", "31-90d Amt", "91-180d Amt", ">180d Amt",
-                   "Total Amt"]
-    sku_body: List[List[Tuple[str, str]]] = []
-    amt_body: List[List[Tuple[str, str]]] = []
-    tot = [0.0] * 5
-    amt_tot = [0.0] * 5
+    header_rows = [
+        [("Brand", 1, 2), ("0-30d", 2, 1), ("31-90d", 2, 1), ("91-180d", 2, 1),
+         (">180d", 2, 1), ("Total", 2, 1), ("Slow Rate", 1, 2)],
+        [("SKU", 1, 1), ("Amt", 1, 1), ("SKU", 1, 1), ("Amt", 1, 1),
+         ("SKU", 1, 1), ("Amt", 1, 1), ("SKU", 1, 1), ("Amt", 1, 1),
+         ("SKU", 1, 1), ("Amt", 1, 1)],
+    ]
+    body: List[List[Tuple[str, str]]] = []
+    tot = [0.0] * 5          # 四档 SKU + 合计 SKU
+    amt_tot = [0.0] * 5      # 四档金额 + 合计金额
     for r in sorted(rows, key=lambda x: _brand_sort_key(_brand_key(x.get("Brand_ID")))):
         code = _brand_key(r.get("Brand_ID"))
         b30, b90, b180, bmore = (_num(r.get("Aging_30_Bucket")), _num(r.get("Aging_90_Bucket")),
@@ -584,14 +605,6 @@ def _section_slow_moving(data_map: Dict) -> Tuple[str, str]:
         for idx, v in enumerate((b30, b90, b180, bmore, total)):
             tot[idx] += v
         slow = ((b180 + bmore) / total) if total else None
-        label = _esc(_brand_label(code, r.get("Brand_Name") or ""))
-        sku_body.append([
-            (label, _TD_L),
-            (_fmt_int(b30), _TD_R), (_fmt_int(b90), _TD_R),
-            (_fmt_int(b180), _TD_R), (_fmt_int(bmore), _TD_R),
-            (_fmt_int(total), _TD_R),
-            (_fmt_pct(slow) if slow is not None else NO_DATA, _TD_R),
-        ])
 
         a30 = round(_num(r.get("Inv_amt_30d")), 2)
         a90 = round(_num(r.get("Inv_amt_90d")), 2)
@@ -599,30 +612,35 @@ def _section_slow_moving(data_map: Dict) -> Tuple[str, str]:
         amore = round(_num(r.get("Inv_amt_Other")), 2)
         amt_total = round(a30 + a90 + a180 + amore, 2)
         priced = amt_total > 0 or total == 0
-        cells: List[Tuple[str, str]] = [(label, _TD_L if priced else _TD_L + "color:#999;")]
-        for v in (a30, a90, a180, amore, amt_total):
-            cells.append((f"{v:,.2f}" if priced else NO_DATA, _TD_R if priced else _TD_NA))
-        amt_body.append(cells)
         if priced:
             for idx, v in enumerate((a30, a90, a180, amore, amt_total)):
                 amt_tot[idx] += v
 
-    t_total = tot[4]
-    sku_total = [("Total", _TD_L)] + [(_fmt_int(v), _TD_R) for v in tot] + \
-                [(_fmt_pct((tot[2] + tot[3]) / t_total) if t_total else NO_DATA, _TD_R)]
-    amt_total_row = [("Total", _TD_L)] + [(f"{v:,.2f}", _TD_R) for v in amt_tot]
+        amt_style = _TD_R if priced else _TD_NA
+        amt_text = (lambda v: f"{v:,.2f}") if priced else (lambda v: NO_DATA)
+        body.append([
+            (_esc(_brand_label(code, r.get("Brand_Name") or "")), _TD_L),
+            (_fmt_int(b30), _TD_R), (amt_text(a30), amt_style),
+            (_fmt_int(b90), _TD_R), (amt_text(a90), amt_style),
+            (_fmt_int(b180), _TD_R), (amt_text(a180), amt_style),
+            (_fmt_int(bmore), _TD_R), (amt_text(amore), amt_style),
+            (_fmt_int(total), _TD_R), (amt_text(amt_total), amt_style),
+            (_fmt_pct(slow) if slow is not None else NO_DATA, _TD_R),
+        ])
 
-    amt_src = (f'<div style="{_SRC}">Inventory amount by aging bucket — on-hand qty × '
-               f'advised retail price (v_goods.adviceprice), same basis as sheet '
-               f'<i>10 呆滞库存 Slow-moving</i> columns H–L. '
-               f'&quot;-&quot; = no advised price in the item master; such rows are '
-               f'excluded from Total.</div>')
-    html_out = (
-        _table(sku_headers, sku_body, sku_total if sku_body else None)
-        + amt_src
-        + _table(amt_headers, amt_body, amt_total_row if amt_body else None)
-    )
-    return html_out, "slow-moving SKU count and stock value by aging bucket"
+    t_total = tot[4]
+    total_row = [("Total", _TD_L)]
+    for idx in range(4):
+        total_row.append((_fmt_int(tot[idx]), _TD_R))
+        total_row.append((f"{amt_tot[idx]:,.2f}", _TD_R))
+    total_row.append((_fmt_int(tot[4]), _TD_R))
+    total_row.append((f"{amt_tot[4]:,.2f}", _TD_R))
+    total_row.append((_fmt_pct((tot[2] + tot[3]) / t_total) if t_total else NO_DATA, _TD_R))
+
+    html_out = _table([], body, total_row if body else None, header_rows=header_rows)
+    return html_out, ("SKU count and stock value by aging bucket; stock value = on-hand qty × "
+                      "advised retail price (v_goods.adviceprice); "
+                      "\"-\" = no advised price in the item master, excluded from the Total column")
 
 
 # ---------------------------------------------------------------------------
