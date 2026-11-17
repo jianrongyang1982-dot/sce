@@ -3,8 +3,8 @@
 统一调度入口 (schedule 库) -- 单一进程同时调度「数据同步」和「报表」两类任务。
 
 用法 (推荐从项目根目录运行 main.py):
-  python main.py                       常驻调度 (17 条: 13 个同步服务 + 4 个报表任务)
-  python main.py --list                列出所有服务 + 报表任务 + 调度计划
+  python main.py                       常驻调度 (18 条: 13 个同步服务 + 4 个报表任务 + 1 个 SQL 作业)
+  python main.py --list                列出所有服务 + 报表任务 + SQL 作业 + 调度计划
   python main.py --report wms_daily     手动生成明细日报 (dd 迁入, 6 页)
   python main.py --report wms_efficiency 手动生成作业效率报表 (dd 迁入, 8 页)
   python main.py --wms-daily --wms-dry-run  离线样例出表 (不连库不发信)
@@ -13,6 +13,8 @@
   python main.py --all                 手动执行所有 enabled 同步服务
   python main.py --report daily        手动生成日报
   python main.py --report weekly       手动生成周报
+  python main.py --sql-job dwd_category_fill          手动执行 SQL 作业 (services/dbsync/*.sql)
+  python main.py --sql-job dwd_category_fill --dry-run 试跑后回滚, 只看影响行数
 
   等价写法: python -m sce.run <同上参数>
 
@@ -49,6 +51,7 @@ if PROJECT_ROOT not in sys.path:
 
 import sce.engine as engine
 import sce.report_jobs as report_jobs
+import sce.sql_jobs as sql_jobs
 from sce import config as app_config
 
 # ----------------------------------------------------------------------------
@@ -57,6 +60,7 @@ from sce import config as app_config
 # 条目格式:
 #   {"service": "服务名", ...}              数据同步任务
 #   {"report": "daily" / "weekly", ...}     报表任务
+#   {"sql_job": "作业名", ...}              纯 SQL 作业 (跑 services/dbsync/<作业名>.sql)
 #
 # 调度规则 (两类任务通用):
 #   type: "daily"    每天 at "HH:MM"
@@ -105,6 +109,13 @@ SCHEDULE_CONFIG = [
     # 两封独立邮件 / 两个独立附件; 周日仓库不作业, 两封均不发送
     {"report": "wms_daily",      "type": "daily", "at": "08:00", "skip_days": ["sunday"]},
     {"report": "wms_efficiency", "type": "daily", "at": "21:00", "skip_days": ["sunday"]},
+
+    # ===== 纯 SQL 作业 (不抽取不同步, 只跑现成脚本) =====
+    # 脚本: services/dbsync/<作业名>.sql; 手动执行 --sql-job <作业名> [--dry-run]
+    # dwd_category_fill: 回填 dwd_outbound / dwd_inbount 的
+    #   Category / Group / SubGroup / SubSubGroup (No + Name), 只填空值, 幂等
+    # 03:00 跑: 全天同步结束后补一轮, 与 21:30 日报、22:00 周报错开
+    {"sql_job": "dwd_category_fill", "type": "daily", "at": "03:00"},
 ]
 
 
@@ -161,7 +172,30 @@ def build_job(cfg):
     把一条 SCHEDULE_CONFIG 转成 (任务显示名, 可执行函数)。
     service 条目 -> engine.execute_service
     report  条目 -> report_jobs.run_daily / run_weekly
+    sql_job 条目 -> sql_jobs.run_sql_job
     """
+    if "sql_job" in cfg:
+        job_name = cfg["sql_job"]
+        skip_idx = parse_skip_days(cfg.get("skip_days"))
+        disp = f"{job_name} (SQL作业)"
+
+        def job(_n=job_name, _skip=skip_idx):
+            today = current_weekday()
+            if today in _skip:
+                print(f"跳过任务: {_n}（今天{_WEEKDAY_LABEL[today]}，配置为不执行）")
+                return
+
+            def _run():
+                # run_sql_job 用返回值而非异常表示失败, 这里转成异常,
+                # 让 run_task 走到 except 分支并打印「执行期间发生错误」,
+                # 避免失败的任务也显示「执行成功完成」。
+                if not sql_jobs.run_sql_job(_n):
+                    raise RuntimeError(f"SQL作业 {_n} 执行失败，详见 report.log / sql_error.log")
+
+            run_task(f"SQL作业 {_n}", _run)
+
+        return disp, job
+
     if "report" in cfg:
         kind = cfg["report"]
         if kind not in report_jobs.REPORT_TASKS:
@@ -211,7 +245,7 @@ def setup_schedule():
     for cfg in SCHEDULE_CONFIG:
         disp_name, job = build_job(cfg)
         if job is None:
-            label = cfg.get("report") or cfg.get("service") or "?"
+            label = cfg.get("report") or cfg.get("service") or cfg.get("sql_job") or "?"
             print(f"  调度: {label} -> 无效条目, 跳过")
             continue
 
@@ -277,13 +311,40 @@ def main():
         for kind, (disp, _) in report_jobs.REPORT_TASKS.items():
             print(f"  --report {kind:7s} -> {disp}")
 
+        sql_names = sql_jobs.list_sql_jobs()
+        print(f"\n[SQL 作业] 共 {len(sql_names)} 个 (services/dbsync/*.sql):")
+        for nm in sql_names:
+            print(f"  --sql-job {nm:22s} -> {os.path.basename(sql_jobs.sql_job_path(nm))}")
+
         print(f"\n[统一调度计划] 共 {len(SCHEDULE_CONFIG)} 条:")
         print("-" * 80)
         for cfg in SCHEDULE_CONFIG:
-            label = cfg.get("report") or cfg.get("service") or "?"
-            kind = "报表" if "report" in cfg else "同步"
+            label = cfg.get("report") or cfg.get("service") or cfg.get("sql_job") or "?"
+            if "report" in cfg:
+                kind = "报表"
+            elif "sql_job" in cfg:
+                kind = "SQL作业"
+            else:
+                kind = "同步"
             print(f"  [{kind}] {label:32s} {schedule_text(cfg)}")
         print("-" * 80)
+        return
+
+    # --sql-job <name>: 手动执行纯 SQL 作业 (services/dbsync/<name>.sql)
+    #   可加 --dry-run 试跑, 执行后回滚, 用于上线前确认影响行数
+    if "--sql-job" in args:
+        idx = args.index("--sql-job")
+        if idx + 1 >= len(args):
+            print("错误: --sql-job 需要参数, 例如 --sql-job dwd_category_fill")
+            sys.exit(1)
+        job_name = args[idx + 1]
+        dry = "--dry-run" in args or "--sql-dry-run" in args
+
+        def _run_sql_job():
+            if not sql_jobs.run_sql_job(job_name, dry_run=dry):
+                raise RuntimeError(f"SQL作业 {job_name} 执行失败，详见 report.log / sql_error.log")
+
+        run_task(f"SQL作业 {job_name}", _run_sql_job)
         return
 
     # --service <name>: 手动执行单个同步服务
