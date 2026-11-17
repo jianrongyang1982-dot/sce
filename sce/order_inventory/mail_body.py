@@ -15,7 +15,8 @@
     3. Delivery Fulfillment Rate -> 「14 品牌配送满足率分析 Brand Fill Rate」
     4. Delivery Discrepancy Rate -> 「11 配送差异 Delivery Discrepancy」的「差异行数 品牌×月份」块
     5. Inventory Management      -> 5.1「9 库存 Inventory」仅 000000 存货地（含该存货地内的 SKU 数）；
-                                    5.2「10 呆滞库存 Slow-moving」
+                                    5.2「10 呆滞库存 Slow-moving」四档 SKU 数 + 呆滞率，
+                                        另附四档库存金额表（数量 × 建议零售价）
 
 设计约束:
     - 只读 data_map（各页 SQL 的原始行），不重新查库、不解析 Excel 公式，
@@ -46,8 +47,14 @@ _H3 = ("font-family:'Segoe UI',Arial,sans-serif;font-size:12.5px;color:#1f4e79;"
        "margin:12px 0 3px;")
 _P = "font-family:'Segoe UI',Arial,sans-serif;font-size:13px;line-height:1.6;margin:8px 0;"
 _TOTAL_ROW = "background:#fff2cc;font-weight:600;"
-# 滞留预警单元格（对应 Excel 页 1 的浅红行）：未完成且验收超过 5 天
-_TD_WARN = _TD + "text-align:center;color:#9C0006;background:#FFC7CE;font-weight:600;"
+# 滞留预警（对应 Excel 页 1 的整行浅红 + 深红字）：未完成且验收超过 5 天
+_WARN_FILL = "background:#FFC7CE;color:#9C0006;"
+_TD_WARN = _TD_C + _WARN_FILL + "font-weight:600;"
+_TD_WARN_L = _TD_L + _WARN_FILL + "font-weight:600;"
+_TD_WARN_C = _TD_C + _WARN_FILL
+_TD_WARN_R = _TD_R + _WARN_FILL
+# 无建议零售价（金额不可计算）的单元格：置灰
+_TD_NA = _TD_R + "color:#999;"
 
 NO_DATA = "-"
 
@@ -186,7 +193,7 @@ def _section_container(data_map: Dict) -> Tuple[str, str]:
         info["recv"] += _num(r.get("Receive_Qty"))
         info["dif"] += _num(r.get("Dif_Qty"))
 
-    headers = ["Brand", "Inspecting<br>未完成", "Completed<br>已完成",
+    headers = ["Brand", "Inspecting", "Completed",
                "PO Qty", "Received Qty", "Diff Qty"]
     body, tot = [], [0, 0, 0.0, 0.0, 0.0]
     for code in sorted(agg.keys(), key=_brand_sort_key):
@@ -252,16 +259,18 @@ def _section_container_incomplete(data_map: Dict,
         tot[0] += po
         tot[1] += recv
         tot[2] += dif
+        # 超过 5 天（严格 > 5，第 6 天起）：整行浅红 + 深红字，与 Excel 页 1 同口径
+        warn = days is not None and days > 5
         body.append([
-            (_esc(_brand_label(code, r.get("Brand_Name") or "")), _TD_L),
-            (_esc(r.get("Dha_No") or NO_DATA), _TD_C),
-            (_esc(r.get("Container_No") or NO_DATA), _TD_C),
-            (f"{d:%Y-%m-%d}" if d else NO_DATA, _TD_C),
-            (f"{days}" if days is not None else NO_DATA,
-             _TD_WARN if (days is not None and days > 5) else _TD_C),
-            (_fmt_int(po), _TD_R),
-            (_fmt_int(recv), _TD_R),
-            (_fmt_int(dif), _TD_R),
+            (_esc(_brand_label(code, r.get("Brand_Name") or "")),
+             _TD_WARN_L if warn else _TD_L),
+            (_esc(r.get("Dha_No") or NO_DATA), _TD_WARN_C if warn else _TD_C),
+            (_esc(r.get("Container_No") or NO_DATA), _TD_WARN_C if warn else _TD_C),
+            (f"{d:%Y-%m-%d}" if d else NO_DATA, _TD_WARN_C if warn else _TD_C),
+            (f"{days}" if days is not None else NO_DATA, _TD_WARN if warn else _TD_C),
+            (_fmt_int(po), _TD_WARN_R if warn else _TD_R),
+            (_fmt_int(recv), _TD_WARN_R if warn else _TD_R),
+            (_fmt_int(dif), _TD_WARN_R if warn else _TD_R),
         ])
     total = [("Total", _TD_L), ("", _TD_C), ("", _TD_C), ("", _TD_C), ("", _TD_C),
              (_fmt_int(tot[0]), _TD_R), (_fmt_int(tot[1]), _TD_R), (_fmt_int(tot[2]), _TD_R)]
@@ -552,11 +561,21 @@ def _section_inventory(data_map: Dict) -> Tuple[str, str]:
 
 
 def _section_slow_moving(data_map: Dict) -> Tuple[str, str]:
-    """5.2 呆滞库存：按品牌四档动销 SKU 数 + 呆滞率。"""
+    """5.2 呆滞库存：按品牌四档动销 SKU 数 + 呆滞率，并附四档库存金额表。
+
+    金额口径与附件页「10 呆滞库存 Slow-moving」H~L 列一致：
+    库存数量 × 建议零售价（v_goods.adviceprice）。
+    有 SKU 但金额全为 0 的品牌（主数据无建议零售价，如 Hooga 1999）
+    金额显示 "-" 且不计入合计，避免误读成「库存无价值」。
+    """
     rows = _rows(data_map, "slow_moving", "slow_moving")
-    headers = ["Brand", "0-30d", "31-90d", "91-180d", ">180d", "Total", "Slow Rate"]
-    body = []
+    sku_headers = ["Brand", "0-30d", "31-90d", "91-180d", ">180d", "Total", "Slow Rate"]
+    amt_headers = ["Brand", "0-30d Amt", "31-90d Amt", "91-180d Amt", ">180d Amt",
+                   "Total Amt"]
+    sku_body: List[List[Tuple[str, str]]] = []
+    amt_body: List[List[Tuple[str, str]]] = []
     tot = [0.0] * 5
+    amt_tot = [0.0] * 5
     for r in sorted(rows, key=lambda x: _brand_sort_key(_brand_key(x.get("Brand_ID")))):
         code = _brand_key(r.get("Brand_ID"))
         b30, b90, b180, bmore = (_num(r.get("Aging_30_Bucket")), _num(r.get("Aging_90_Bucket")),
@@ -565,17 +584,45 @@ def _section_slow_moving(data_map: Dict) -> Tuple[str, str]:
         for idx, v in enumerate((b30, b90, b180, bmore, total)):
             tot[idx] += v
         slow = ((b180 + bmore) / total) if total else None
-        body.append([
-            (_esc(_brand_label(code, r.get("Brand_Name") or "")), _TD_L),
+        label = _esc(_brand_label(code, r.get("Brand_Name") or ""))
+        sku_body.append([
+            (label, _TD_L),
             (_fmt_int(b30), _TD_R), (_fmt_int(b90), _TD_R),
             (_fmt_int(b180), _TD_R), (_fmt_int(bmore), _TD_R),
             (_fmt_int(total), _TD_R),
             (_fmt_pct(slow) if slow is not None else NO_DATA, _TD_R),
         ])
+
+        a30 = round(_num(r.get("Inv_amt_30d")), 2)
+        a90 = round(_num(r.get("Inv_amt_90d")), 2)
+        a180 = round(_num(r.get("Inv_amt_180d")), 2)
+        amore = round(_num(r.get("Inv_amt_Other")), 2)
+        amt_total = round(a30 + a90 + a180 + amore, 2)
+        priced = amt_total > 0 or total == 0
+        cells: List[Tuple[str, str]] = [(label, _TD_L if priced else _TD_L + "color:#999;")]
+        for v in (a30, a90, a180, amore, amt_total):
+            cells.append((f"{v:,.2f}" if priced else NO_DATA, _TD_R if priced else _TD_NA))
+        amt_body.append(cells)
+        if priced:
+            for idx, v in enumerate((a30, a90, a180, amore, amt_total)):
+                amt_tot[idx] += v
+
     t_total = tot[4]
-    total_row = [("Total", _TD_L)] + [(_fmt_int(v), _TD_R) for v in tot] + \
+    sku_total = [("Total", _TD_L)] + [(_fmt_int(v), _TD_R) for v in tot] + \
                 [(_fmt_pct((tot[2] + tot[3]) / t_total) if t_total else NO_DATA, _TD_R)]
-    return _table(headers, body, total_row if body else None), "slow-moving SKU count by aging bucket"
+    amt_total_row = [("Total", _TD_L)] + [(f"{v:,.2f}", _TD_R) for v in amt_tot]
+
+    amt_src = (f'<div style="{_SRC}">Inventory amount by aging bucket — on-hand qty × '
+               f'advised retail price (v_goods.adviceprice), same basis as sheet '
+               f'<i>10 呆滞库存 Slow-moving</i> columns H–L. '
+               f'&quot;-&quot; = no advised price in the item master; such rows are '
+               f'excluded from Total.</div>')
+    html_out = (
+        _table(sku_headers, sku_body, sku_total if sku_body else None)
+        + amt_src
+        + _table(amt_headers, amt_body, amt_total_row if amt_body else None)
+    )
+    return html_out, "slow-moving SKU count and stock value by aging bucket"
 
 
 # ---------------------------------------------------------------------------

@@ -90,7 +90,9 @@ D:\WestlakeGroup\code\Project\
 │   ├── engine.py               # 同步引擎 + 数据库连接工厂
 │   ├── run.py                  # schedule 统一调度 + CLI
 │   ├── report_jobs.py          # 报表任务桥接层
+│   ├── sql_jobs.py             # 纯 SQL 作业执行器（services/dbsync/*.sql）
 │   ├── services\               # 13 个同步服务模块（在 dbsync\ 下，另有 __init__.py）
+│   │   └── dbsync\             # 同步服务 .py + 每日 SQL 作业脚本（dwd_category_fill.sql）
 │   ├── order_inventory\        # 日报（当前 16 页）/ 周报（sql\ 15 个）
 │   ├── wh_operation\           # 6+8 页明细 / 效率（sql\ 14 个）
 │   └── output\                 # ★ 唯一产物目录（日志 + 全部 xlsx）
@@ -242,10 +244,38 @@ pip install -r requirements.txt
 | `weekly`（独立周报）          | 每周日   | 22:00（覆盖**本周一~本周日**） |
 | `wms_daily`（明细日报）       | 每日    | 08:00（**周日不发送**）  |
 | `wms_efficiency`（效率报表）  | 每日    | 21:00（**周日不发送**）  |
+| `dwd_category_fill`（SQL 作业） | 每日    | 03:00             |
 
 「周日不发送」由条目字段 `skip_days: ["sunday"]` 控制：任务仍按 `daily` 注册，到点先判星期，
 命中则打印 `跳过任务: ...` 直接返回，**不出表也不发信**。该字段同时接受
 `sunday` / `sun` / `周日` 等写法，也可写成 `["sunday", "saturday"]` 跳过多个星期。
+
+#### 4.4.1 纯 SQL 作业（`sql_job` 条目）
+
+只跑现成 SQL 脚本、不做抽取同步的维护性任务走这一类，与同步服务、报表任务共用同一个
+`schedule` 实例：
+
+- 条目写法：`{"sql_job": "作业名", "type": "daily", "at": "03:00"}`（同样支持 `skip_days`）
+- 脚本位置：`services/dbsync/<作业名>.sql`（开发 `sce/services/dbsync/`，打包 `exe/services/dbsync/`）
+- 执行器：`sce/sql_jobs.py::run_sql_job()`，按分号切分多语句、**同一事务内执行**，任一失败整批回滚
+- 安全：拒绝执行 `DROP` / `TRUNCATE` / `RENAME`；注释（`--`、`/* */`）在切分前剔除，不会产生空语句
+- 手动执行：`python main.py --sql-job <作业名>`，加 `--dry-run` 试跑后回滚、只看影响行数
+
+当前唯一作业 `dwd_category_fill`：回填 `dwd_outbound` / `dwd_inbount` 的
+`Category / Group / SubGroup / SubSubGroup`（No + Name），数据源为
+`iscemdmdb.bmgoodsowner.groupno` 前缀匹配 `iscemdmdb.bmclassowner.ownercateid`
+（前 3 / 5 / 7 / 9 位对应四级）。各段均带 `WHERE <目标列> IS NULL`，**只填空值、幂等**，
+重复执行安全。
+
+两条必须知道的口径限制（脚本头部注释有完整说明）：
+
+1. **排除货主 W90**：W90（Hooga）主数据不准（分类树层级是 3-6-9 而非 3-5-7-9，
+   且大量商品只登记在 W90 名下而货主字段为空），作业对 W90 的行一律不处理，
+   也不拿 W90 的登记记录反推其他货主。W90 主数据修正后去掉脚本里 3 处 W90 条件即可恢复。
+2. **货主兜底定位**：`dwd_outbound` 有 94% 的行 `Owner_ID` 为空，直接按 ownerid JOIN 会一行
+   都匹配不上，故脚本改为「行上有货主用行上的，没有则用该 gdid 的唯一非 W90 货主；
+   跨多个货主登记的 gdid 直接跳过」。注意：回填只写分类列，**不写 `Owner_ID`**，
+   这些行回填后仍是「有分类、无货主」状态。
 
 ---
 
@@ -345,10 +375,12 @@ main.exe                 # 常驻调度
 
 | 命令                                                                             | 作用                   |  连库 |  发信 |
 | ------------------------------------------------------------------------------ | -------------------- | :-: | :-: |
-| `python main.py`                                                               | 常驻调度（全部 17 条）        |  是  | 按任务 |
-| `python main.py --list`                                                        | 列出服务 / 报表 / 调度计划     |  否  |  否  |
+| `python main.py`                                                               | 常驻调度（全部 18 条）        |  是  | 按任务 |
+| `python main.py --list`                                                        | 列出服务 / 报表 / SQL 作业 / 调度计划 |  否  |  否  |
 | `python main.py --service DWD_Outbound`                                        | 手动执行单个同步服务           |  是  |  否  |
 | `python main.py --all`                                                         | 执行所有 enabled 同步服务    |  是  |  否  |
+| `python main.py --sql-job dwd_category_fill`                                   | 手动执行 SQL 作业（提交）      |  是  |  否  |
+| `python main.py --sql-job dwd_category_fill --dry-run`                         | SQL 作业试跑后回滚，只看影响行数   |  是  |  否  |
 | `python main.py --report daily`                                                | 手动生成日报（16 页）         |  是  |  是  |
 | `python main.py --report weekly`                                               | 手动生成独立周报             |  是  |  是  |
 | `python main.py --report wms_daily`                                            | 手动生成 6 页明细           |  是  |  是  |
@@ -412,14 +444,14 @@ main.exe                 # 常驻调度
 
 | 节 | 内容 | 数据来源 |
 | --- | --- | --- |
-| 1. Container Management | 1.1 按品牌：未完成/已完成单数、PO 数量、验收数量、差异数量（滚动 30 天）；1.2 未完成验收单逐单明细（含滞留天数，>5 天标红）；1.3 集装箱月度收货统计（近 12 个自然月，品牌为行、月份为列，去重标准箱号数） | 页「1 集装箱跟踪 Container Tracking」（1.1/1.2 走 `container_tracking`，1.3 走 `monthly_container`） |
+| 1. Container Management | 1.1 按品牌：未完成/已完成单数、PO 数量、验收数量、差异数量（滚动 30 天，表头 `Inspecting` / `Completed`）；1.2 未完成验收单逐单明细（含滞留天数，**>5 天整行标浅红**）；1.3 集装箱月度收货统计（近 12 个自然月，品牌为行、月份为列，去重标准箱号数） | 页「1 集装箱跟踪 Container Tracking」（1.1/1.2 走 `container_tracking`，1.3 走 `monthly_container`） |
 | 2.1 Retail — today | 按品牌：店数、订单数、订单行数、订单数量、实际拣货箱数 | 页「3 零售发货 Retail」今日维度（`brand_period` `period='today'`） |
 | 2.2 Wholesale — today | 同上（客户数） | 页「4 批发客户发货 Wholesale」今日维度 |
 | 2.3 Requisition — today | 同上（部门数） | 页「5 领用部门 Requisition」今日维度 |
 | 2.4 By Brand Summary | 按品牌：零售/批发/领用、出库合计、退货合计、净出库、退货率 | 页「汇总总览 Overview」第 38~48 行（⑥ 按品牌汇总，本月 MTD） |
 | 3. Delivery Fulfillment Rate | 品牌 × 月份，配送行数满足率 + 年度重算列 | 页「14 品牌配送满足率分析 Brand Fill Rate」 |
 | 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「11 配送差异 Delivery Discrepancy」⑦ 差异行数块 |
-| 5. Inventory Management | 5.1 数量/金额/SKU 数（仅 `000000` Normal 存货地，SKU = 该存货地内 `COUNT(DISTINCT gdid)`）；5.2 四档库龄 SKU 数 + 呆滞率（页内另含各档库存金额） | 页「9 库存 Inventory」/ 页「10 呆滞库存 Slow-moving」 |
+| 5. Inventory Management | 5.1 数量/金额/SKU 数（仅 `000000` Normal 存货地，SKU = 该存货地内 `COUNT(DISTINCT gdid)`）；5.2 四档库龄 SKU 数 + 呆滞率，另附一张**四档库存金额表**（库存数量 × `v_goods.adviceprice`，无建议零售价的品牌显示 `-` 且不计入合计） | 页「9 库存 Inventory」/ 页「10 呆滞库存 Slow-moving」（金额取 `Inv_amt_30d/90d/180d/Other`，与页内 H~L 列同源） |
 
 2.1~2.3 只列**当日确有出库单据**的品牌（`brand_period` 的 `today` 行天然如此），当日无单据时输出一行 `No shipment recorded today`；2.4 与 5.x 保留全品牌行（含 0 行），与附件页签逐行对齐。5.1 的 SKU 数**不是**页「9 库存」C 列的品牌级去重值（那列跨全部存货地），而是 `000000` 存货地内的 SKU 品项数，与该页 `000000` 块的「SKU数」子列一致。
 
