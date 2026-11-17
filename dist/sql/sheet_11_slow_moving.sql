@@ -99,3 +99,73 @@ FROM (
 ) T1
 GROUP BY Brand_ID
 ORDER BY Brand_ID;
+
+-- @query:slow_moving_detail
+-- 呆滞商品明细 —— 只列 31 天以上（0-30 天不显示）
+--   Aging_Bucket: 2 = 31-90天 / 3 = 91-180天 / 4 = >180天
+--   一行 = 一个存货地(SHOPID) × 货主 × 商品(GDID)，内层与 @query:slow_moving 完全同源，
+--   因此按档汇总的 SKU 数与库存金额与主表逐档一致（差异仅来自四舍五入）
+--   Inventory_Amount = 库存数量 × 建议零售价（adviceprice）；无建议零售价时为 0
+--   排序：库龄档 → 品牌 → 库龄天数倒序（最老的在前）→ 商品编码
+SELECT
+    x.Aging_Bucket      AS Aging_Bucket,
+    x.Brand_ID          AS Brand_ID,
+    x.Brand_Name        AS Brand_Name,
+    x.SHOPID            AS SHOPID,
+    x.Item_No           AS Item_No,
+    x.Item_Name         AS Item_Name,
+    x.Barcode           AS Barcode,
+    x.Unit              AS Unit,
+    x.Inventory_Qty     AS Inventory_Qty,
+    x.Aging_Over_Days   AS Aging_Over_Days,
+    x.Last_In_Date      AS Last_In_Date,
+    x.Last_Out_Date     AS Last_Out_Date,
+    x.adviceprice       AS adviceprice,
+    ROUND(x.Inventory_Qty * x.adviceprice, 2) AS Inventory_Amount
+FROM (
+    SELECT
+        T1.SHOPID,
+        T1.ownerid AS Owner_ID,
+        t4.Brandid AS Brand_ID,
+        MAX(t5.brandname) AS Brand_Name,
+        t1.gdid AS Item_No,
+        MAX(t1.gdname) AS Item_Name,
+        MAX(t1.barcode) AS Barcode,
+        MAX(t1.skuunit) AS Unit,
+        SUM(t1.qty) AS Inventory_Qty,
+        MAX(t3.lastindate) AS Last_In_Date,
+        MAX(t3.lastoutdate) AS Last_Out_Date,
+        DATEDIFF(CURDATE(), COALESCE(MAX(t3.lastoutdate), MAX(t3.lastindate), '2025-10-31')) AS Aging_Over_Days,
+        CASE
+            WHEN DATEDIFF(CURDATE(), COALESCE(MAX(t3.lastoutdate), MAX(t3.lastindate), '2025-10-31')) BETWEEN 0 AND 30 THEN 1
+            WHEN DATEDIFF(CURDATE(), COALESCE(MAX(t3.lastoutdate), MAX(t3.lastindate), '2025-10-31')) BETWEEN 31 AND 90 THEN 2
+            WHEN DATEDIFF(CURDATE(), COALESCE(MAX(t3.lastoutdate), MAX(t3.lastindate), '2025-10-31')) BETWEEN 91 AND 180 THEN 3
+            ELSE 4
+        END AS Aging_Bucket,
+        NVL(MAX(t6.adviceprice), 0) AS adviceprice
+    FROM iscewmsdb.invcellqty t1
+    INNER JOIN iscewmsdb.cmcell t2
+        ON t1.shopid = t2.shopid
+        AND t1.cellno = t2.cellno
+        AND t2.buffertype IN ('0')
+    LEFT JOIN iscemdmdb.bmgoodsdc t3
+        ON t1.shopid = t3.shopid
+        AND t1.ownerid = t3.ownerid
+        AND t1.gdid = t3.gdid
+    LEFT JOIN iscemdmdb.bmgoodsowner t4
+        ON t1.ownerid = t4.ownerid
+        AND t1.gdid = t4.gdid
+    INNER JOIN iscemdmdb.bmbrand t5
+        ON t4.brandid = t5.brandid
+    LEFT JOIN (
+        SELECT GDID, MAX(adviceprice) AS adviceprice
+        FROM iscewmsdb.v_goods
+        GROUP BY GDID
+    ) t6
+        ON T1.GDID = t6.GDID
+    WHERE 1 = 1
+        AND t1.deptid IN ('000000')
+    GROUP BY T1.shopid, t1.ownerid, t1.gdid
+) x
+WHERE x.Aging_Bucket >= 2
+ORDER BY x.Aging_Bucket, x.Brand_ID, x.Aging_Over_Days DESC, x.Item_No;

@@ -280,8 +280,11 @@ sheets:
     # 数据源: invcellqty + cmcell + bmgoodsdc + bmgoodsowner + bmbrand
     # 说明: 实时库存快照，按品牌统计各库龄段 SKU 数量
     # 库龄段: 0-30天 / 31-90天 / 91-180天 / >180天
-    # 版式: 品牌编码/品牌名称 + 四档 SKU 数 + 合计 + 四档库存金额 + 合计金额 + 各档占比% + 呆滞率%
+    # 版式: 上半部分 —— 品牌编码/品牌名称 + 四档 SKU 数 + 合计 + 四档库存金额 + 合计金额 + 各档占比% + 呆滞率%
     #       （按用户要求已去掉原「商品品项 Sku_Count」列；该值恒等于四档之和=合计）
+    #       表头为两级合并：档位跨「SKU数 / 金额 Amt」两个子列
+    #       下半部分 —— 31 天以上商品明细（@query:slow_moving_detail），按 31-90 / 91-180 / >180
+    #       三档分段，每段深蓝标题条 + 单表头 + 连续数据行；0-30 天不列出
     # 指标: Aging_30_Bucket, Aging_90_Bucket, Aging_180_Bucket, More_Than_Aging_Bucket
     #       Inv_amt_30d, Inv_amt_90d, Inv_amt_180d, Inv_amt_Other（金额 = 库存数量 × adviceprice）
     # 注意: 统计的是 SKU 数量，非库存数量；deptid 过滤 '000000'

@@ -325,16 +325,24 @@ class ReportGenerator:
              "Each of the 7 storage locations has SKU Count / Qty / Amount columns, plus total Qty and total "
              "Amount. Locations are extensible (insert 3 columns before the total column)."),
             ("⑩ 呆滞库存 Slow-moving", "10. Slow-moving stock",
-             "按品牌分行，4 档动销天数（≤30 / 31-90 / 91-180 / >180）。表头为两级合并："
+             "上半部分：按品牌分行，4 档动销天数（≤30 / 31-90 / 91-180 / >180）。表头为两级合并："
              "第一级为库龄档（0-30d / 31-90d / 91-180d / >180d / 合计 / 各档占比%），"
              "第二级为该档的 SKU 数 / 金额 Amt；其后为合计 SKU / 合计金额、各档占比% 与呆滞率。"
              "呆滞率 =（91-180 + >180）÷ 合计 SKU（不再单列商品品项 Sku_Count）。"
+             "下半部分：31 天以上商品的逐条明细，按 31-90 / 91-180 / >180 三档分段（0-30 天不列），"
+             "每段一条深蓝标题条给出该档 SKU 数 / 库存件数 / 库存金额，段内按品牌、库龄天数倒序列出"
+             "商品编码、名称、条码、单位、库存数量、库龄天数、最近入库/出库、建议零售价与库存金额。"
              "金额 = 库存数量 × 建议零售价（adviceprice）；品牌在商品主数据中无建议零售价时金额显示 - 且不计入合计。",
-             "One row per brand, 4 aging buckets (<=30 / 31-90 / 91-180 / >180 days). The header is "
+             "Top part: one row per brand, 4 aging buckets (<=30 / 31-90 / 91-180 / >180 days). The header is "
              "two-level merged: the first level is the aging bucket (0-30d / 31-90d / 91-180d / >180d / "
              "Total / Bucket Share%), the second level is SKU count and amount (Amt) for that bucket; "
              "then total SKU / total amount, each bucket share (%) and the slow-moving rate "
              "((91-180 + >180) / total SKU). Sku_Count is no longer listed separately. "
+             "Bottom part: item-level detail for items older than 30 days, split into three sections "
+             "(31-90 / 91-180 / >180 days; the 0-30 bucket is not listed). Each section starts with a dark-blue "
+             "band giving that bucket's SKU count, on-hand qty and stock amount, followed by item no, item name, "
+             "barcode, unit, qty, aging days, last in/out date, advice price and stock amount, "
+             "sorted by brand and aging days (oldest first). "
              "Amount = stock qty x advice price; brands with no advice price in the item master show - and "
              "are excluded from the total."),
             ("⑪ 配送差异 Delivery Discrepancy", "11. Delivery Discrepancy",
@@ -2268,6 +2276,7 @@ class ReportGenerator:
                 cell.number_format = "#,##0.00"
 
         # 脚注：说明金额口径与无价格品牌
+        last_row = total_row
         if no_price_brands:
             note_row = total_row + 1
             ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=ncol)
@@ -2280,17 +2289,126 @@ class ReportGenerator:
             c.font = FONT_SMALL
             c.alignment = ALIGN_LEFT
             ws.row_dimensions[note_row].height = 18
+            last_row = note_row
 
-        widths = {1: 10, 2: 16}
+        # ---------- 下半部分：31 天以上呆滞商品明细（按库龄档分组） ----------
+        self._write_slow_moving_detail(ws, data, last_row + 2)
+
+        widths = {1: 10, 2: 18}
         for c in SKU_COLS + (COL_TOTAL_SKU,):
-            widths[c] = 11                  # SKU 数短，列窄
+            widths[c] = 14                  # SKU 数 / 商品编码 / 条码 / 日期（明细段共用）
         for c in AMT_COLS + (COL_TOTAL_AMT,):
-            widths[c] = 16                  # 金额列宽，避免 ####
+            widths[c] = 17                  # 金额列（明细段为商品名称 / 数量 / 价格等）
         for c in PCT_COLS + (COL_SLOW,):
             widths[c] = 11
         for c in range(1, ncol + 1):
             ws.column_dimensions[get_column_letter(c)].width = widths.get(c, 14)
         ws.freeze_panes = "C4"
+
+    def _write_slow_moving_detail(self, ws, data, start_row: int) -> int:
+        """页 10 下半部分：31 天以上呆滞商品明细，按库龄档分段。
+
+        数据源: sheet_11_slow_moving.sql -> @query:slow_moving_detail
+        只列 31-90 / 91-180 / >180 三档（**0-30 天不显示**）。每档一个深蓝段标题条
+        （含该档 SKU 数 / 库存件数 / 库存金额）+ 单表头 + 连续数据行，段间空 1 行。
+        列 A~L 与上半部分主表共用列宽，因此不再单独设宽。
+        返回最后写入的行号。
+        """
+        rows = self._extract_rows(data, "slow_moving_detail")
+        BUCKETS = (
+            (2, "二、31-90天 31-90d（Aging = 31-90 days）"),
+            (3, "三、91-180天 91-180d（Aging = 91-180 days）"),
+            (4, "四、>180天 >180d（Aging > 180 days）"),
+        )
+        headers = [
+            "品牌编码\nBrand Code", "品牌名称\nBrand Name",
+            "商品编码\nItem No", "商品名称\nItem Name",
+            "条码\nBarcode", "单位\nUnit",
+            "库存数量\nInventory Qty", "库龄天数\nAging Days",
+            "最近入库\nLast In Date", "最近出库\nLast Out Date",
+            "建议零售价\nAdvice Price", "库存金额\nInventory Amount",
+        ]
+        ncol = len(headers)                 # 12（A~L，与主表列宽对齐）
+        fill_hdr = PatternFill(start_color=COLOR_HEADER_BG,
+                               end_color=COLOR_HEADER_BG, fill_type="solid")
+
+        by_bucket: Dict[int, List[Dict[str, Any]]] = {}
+        for r in rows:
+            try:
+                b = int(r.get("Aging_Bucket"))
+            except (TypeError, ValueError):
+                continue
+            by_bucket.setdefault(b, []).append(r)
+
+        row = start_row
+        for bucket, title in BUCKETS:
+            items = by_bucket.get(bucket, [])
+            qty = sum(float(r.get("Inventory_Qty") or 0) for r in items)
+            amt = sum(float(r.get("Inventory_Amount") or 0) for r in items)
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=ncol)
+            c = ws.cell(row=row, column=1,
+                        value=(f"{title}   ·   {len(items):,} 个 SKU   ·   "
+                               f"库存 {qty:,.0f} 件   ·   金额 {amt:,.2f}"))
+            c.font = FONT_DASH_BAND
+            c.fill = FILL_DARK_BLUE
+            c.alignment = ALIGN_CENTER
+            ws.row_dimensions[row].height = 20
+            row += 1
+
+            for i, h in enumerate(headers, 1):
+                cell = ws.cell(row=row, column=i, value=h)
+                cell.font = FONT_HEADER
+                cell.alignment = ALIGN_CENTER
+                cell.fill = fill_hdr
+                cell.border = THIN_BORDER
+            row += 1
+
+            if not items:
+                ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=ncol)
+                c = ws.cell(row=row, column=1, value="本档暂无商品  No items in this bucket")
+                c.font = FONT_DATA
+                c.alignment = ALIGN_CENTER
+                c.border = THIN_BORDER
+                row += 1
+            else:
+                for r in items:
+                    price = float(r.get("adviceprice") or 0)
+                    ws.cell(row=row, column=1, value=r.get("Brand_ID"))
+                    ws.cell(row=row, column=2, value=(r.get("Brand_Name") or "").strip())
+                    ws.cell(row=row, column=3, value=r.get("Item_No"))
+                    ws.cell(row=row, column=4, value=(r.get("Item_Name") or "").strip())
+                    ws.cell(row=row, column=5, value=r.get("Barcode"))
+                    ws.cell(row=row, column=6, value=(r.get("Unit") or "").strip())
+                    ws.cell(row=row, column=7,
+                            value=float(r.get("Inventory_Qty") or 0)).number_format = "#,##0"
+                    ws.cell(row=row, column=8,
+                            value=int(r.get("Aging_Over_Days") or 0)).number_format = "#,##0"
+                    for col, key in ((9, "Last_In_Date"), (10, "Last_Out_Date")):
+                        v = r.get(key)
+                        if isinstance(v, datetime):
+                            v = v.date()
+                        ws.cell(row=row, column=col, value=v).number_format = "yyyy-mm-dd"
+                    ws.cell(row=row, column=11, value=price).number_format = "#,##0.00"
+                    # 无建议零售价（如 Hooga 1999）：金额显示 - 并置灰，与主表口径一致
+                    priced = price > 0
+                    amt_cell = ws.cell(
+                        row=row, column=12,
+                        value=float(r.get("Inventory_Amount") or 0) if priced else NO_DATA)
+                    if priced:
+                        amt_cell.number_format = "#,##0.00"
+                    else:
+                        amt_cell.font = FONT_NODATA
+
+                    for col in range(1, ncol + 1):
+                        cell = ws.cell(row=row, column=col)
+                        if not (col == 12 and not priced):
+                            cell.font = FONT_DATA
+                        cell.alignment = ALIGN_CENTER
+                        cell.border = THIN_BORDER
+                    row += 1
+
+            row += 1    # 段间留 1 个空行
+        return row
 
     # ============================================================
     # Sheet: 1 集装箱跟踪 Container Tracking
