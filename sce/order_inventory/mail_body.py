@@ -12,7 +12,7 @@
                                     2.2「4 批发客户发货 Wholesale」今日维度
                                     2.3「5 领用部门 Requisition」今日维度
                                     2.4「汇总总览 Overview」第 38~48 行（按品牌，本月 MTD）
-    3. Delivery Fulfillment Rate -> 「14 品牌配送满足率分析 Brand Fill Rate」
+    3. Delivery Fulfillment Rate -> 「15 品牌配送满足率分析 Brand Fill Rate」
     4. Delivery Discrepancy Rate -> 「11 配送差异 Delivery Discrepancy」的「差异行数 品牌×月份」块
     5. Inventory Management      -> 5.1「9 库存 Inventory」仅 000000 存货地（含该存货地内的 SKU 数）；
                                     5.2「10 呆滞库存 Slow-moving」四档 SKU 数 + 库存金额同表并列
@@ -727,7 +727,7 @@ def build_daily_mail_body(
         t2,
 
         f'<div style="{_H2}">3. Delivery Fulfillment Rate</div>',
-        f'<div style="{_SRC}">Source: sheet <i>14 品牌配送满足率分析 Brand Fill Rate</i> — '
+        f'<div style="{_SRC}">Source: sheet <i>15 品牌配送满足率分析 Brand Fill Rate</i> — '
         f'by brand and month. A line counts as fulfilled when delivered qty ≥ ordered qty. '
         f'Annual = Σ fulfilled lines ÷ Σ order lines.</div>',
         t3,

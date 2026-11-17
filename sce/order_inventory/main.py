@@ -168,10 +168,11 @@ _SHEET_KEY_MAP = {
     "9 库存 Inventory": "inventory",
     "10 呆滞库存 Slow-moving": "slow_moving",
     "11 配送差异 Delivery Discrepancy": "delivery_variance",
-    "12 配送满足率 Fill Rate": "fill_rate",
-    "13 配送满足率分析 Fill Rate Analysis": "fill_rate_analysis",
-    "14 品牌配送满足率分析 Brand Fill Rate Analysis": "brand_fill_rate",
-    "15 每周作业监控 Weekly Operations": "weekly_ops",
+    "12 配送差异率 Delivery Discrepancy Rate": "delivery_diff_rate",
+    "13 配送满足率 Fill Rate": "fill_rate",
+    "14 配送满足率分析 Fill Rate Analysis": "fill_rate_analysis",
+    "15 品牌配送满足率分析 Brand Fill Rate Analysis": "brand_fill_rate",
+    "16 每周作业监控 Weekly Operations": "weekly_ops",
     "1 集装箱跟踪 Container Tracking": "container_tracking",
 }
 

@@ -93,7 +93,7 @@ D:\WestlakeGroup\code\Project\
 │   ├── sql_jobs.py             # 纯 SQL 作业执行器（services/dbsync/*.sql）
 │   ├── services\               # 13 个同步服务模块（在 dbsync\ 下，另有 __init__.py）
 │   │   └── dbsync\             # 同步服务 .py + 每日 SQL 作业脚本（dwd_category_fill.sql）
-│   ├── order_inventory\        # 日报（当前 16 页）/ 周报（sql\ 15 个）
+│   ├── order_inventory\        # 日报（当前 17 页）/ 周报（sql\ 17 个）
 │   ├── wh_operation\           # 6+8 页明细 / 效率（sql\ 14 个）
 │   └── output\                 # ★ 唯一产物目录（日志 + 全部 xlsx）
 └── dist\                       # 打包产物（当前为旧构建，见第 11 节）
@@ -128,7 +128,7 @@ D:\WestlakeGroup\code\Project\
 
 | 邮件 | To | Cc |
 | --- | --- | --- |
-| 15 页日报 | `email.to` | `email.cc` |
+| 16 页日报 | `email.to` | `email.cc` |
 | 周报 | `weekly.to` → 空则 `email.to` | `weekly.cc` → 空则 `email.cc` |
 | WMS 明细日报 | `wms_daily.mail.to` → 空则 `email.to` | `wms_daily.mail.cc` → 空则 `email.cc` |
 | WMS 效率报表 | `wms_daily.efficiency.mail.to` → 空则 `email.to` | 同左，回退 `email.cc` |
@@ -449,8 +449,8 @@ main.exe                 # 常驻调度
 | 2.2 Wholesale — today | 同上（客户数） | 页「4 批发客户发货 Wholesale」今日维度 |
 | 2.3 Requisition — today | 同上（部门数） | 页「5 领用部门 Requisition」今日维度 |
 | 2.4 By Brand Summary | 按品牌：零售/批发/领用、出库合计、退货合计、净出库、退货率 | 页「汇总总览 Overview」第 38~48 行（⑥ 按品牌汇总，本月 MTD） |
-| 3. Delivery Fulfillment Rate | 品牌 × 月份，配送行数满足率 + 年度重算列 | 页「14 品牌配送满足率分析 Brand Fill Rate」 |
-| 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「11 配送差异 Delivery Discrepancy」⑦ 差异行数块 |
+| 3. Delivery Fulfillment Rate | 品牌 × 月份，配送行数满足率 + 年度重算列 | 页「15 品牌配送满足率分析 Brand Fill Rate」 |
+| 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「11 配送差异 Delivery Discrepancy」⑦ 差异行数块；页「12 配送差异率 Delivery Diff Rate」第二块为**千分比**口径，非行数 |
 | 5. Inventory Management | 5.1 数量/金额/SKU 数（仅 `000000` Normal 存货地，SKU = 该存货地内 `COUNT(DISTINCT gdid)`）；5.2 **单表 12 列**：四档库龄各分 `SKU` / `Amt` 两个子列 + 四档合计 + 呆滞率（金额 = 库存数量 × `v_goods.adviceprice`，无建议零售价的品牌金额显示 `-` 且不计入合计） | 页「9 库存 Inventory」/ 页「10 呆滞库存 Slow-moving」（金额取 `Inv_amt_30d/90d/180d/Other`，与页内 D/F/H/J/L 金额列同源） |
 
 2.1~2.3 只列**当日确有出库单据**的品牌（`brand_period` 的 `today` 行天然如此），当日无单据时输出一行 `No shipment recorded today`；2.4 与 5.x 保留全品牌行（含 0 行），与附件页签逐行对齐。5.1 的 SKU 数**不是**页「9 库存」C 列的品牌级去重值（那列跨全部存货地），而是 `000000` 存货地内的 SKU 品项数，与该页 `000000` 块的「SKU数」子列一致。
@@ -465,7 +465,7 @@ main.exe                 # 常驻调度
 
 | 位置 | 版式 |
 | --- | --- |
-| 「使用说明 Guide」 | **5 列**：序号 No. / 主题 Topic（中文）/ Topic (English) / 说明 Description（中文）/ Description (English)。行 2 为表头，行 3 起为 22 条说明（序号连续），末尾空一行后为「口径参数 Inputs」块（A:B 合并放标签、C 列黄色数值格、D:E 合并放说明）。说明顺序：数据维度 → 时间口径 → ①~⑭ 各页 → 口径天数 → 日均指标 → 退货汇总 → 发货箱数 → 配色 → 更新 |
+| 「使用说明 Guide」 | **5 列**：序号 No. / 主题 Topic（中文）/ Topic (English) / 说明 Description（中文）/ Description (English)。行 2 为表头，行 3 起为 23 条说明（序号连续），末尾空一行后为「口径参数 Inputs」块（A:B 合并放标签、C 列黄色数值格、D:E 合并放说明）。说明顺序：数据维度 → 时间口径 → ①~⑮ 各页 → 口径天数 → 日均指标 → 退货汇总 → 发货箱数 → 配色 → 更新 |
 | 9 个有中文副标题的页 | 行 1 大标题、行 2 中文副标题、**行 3 英文副标题**（同底色、左对齐），其后表头与数据整体下移 1 行。涉及：① 集装箱跟踪、② 收货、③ 零售发货、④ 批发客户发货、⑤ 领用部门、⑥⑦⑧ 退货、⑪ 配送差异 |
 
 实现要点：
@@ -488,7 +488,7 @@ main.exe                 # 常驻调度
 | 5 | PO No Pick Loc | `po_no_picking_location.sql` | 有订单但无拣货位 |
 | 6 | Item Not In Pick Loc | `inv_item_not_in_pick_loc.sql` | 库存商品不在拣货位 |
 
-主题：`[Daily WH Operations Report] {date}`（`wms_daily.mail.subject`）。**必须显式配置**：留空会回退到顶层 `email.subject_template`，与 15 页日报撞名（2026-11-12 前即为此状态）。
+主题：`[Daily WH Operations Report] {date}`（`wms_daily.mail.subject`）。**必须显式配置**：留空会回退到顶层 `email.subject_template`，与 16 页日报撞名（2026-11-12 前即为此状态）。
 
 正文由 `sce/wh_operation/mail/daily_body.py::build_daily_mail_body()` 生成，**英文三节，每节一张按仓库（Owner_ID）汇总表 + 一张明细表**：
 

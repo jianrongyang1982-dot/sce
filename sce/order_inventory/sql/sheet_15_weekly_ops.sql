@@ -210,7 +210,7 @@ ORDER BY t1.ownerid;
 
 -- @query:delivery_weekly
 -- 配送满足率：按仓库汇总一周的配送单数、门店数、订单/配送件数与行满足数
---   口径与「12 配送满足率 Fill Rate」一致：
+--   口径与「13 配送满足率 Fill Rate」一致：
 --     Document_Type IN (9123000, 9123008)、Flag = 100、
 --     排除 6 个非售卖品类、满足行 = Delivery_Qty >= Order_Qty
 SELECT

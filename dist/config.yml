@@ -80,8 +80,8 @@ email:
   from_address: "mms.warehouse.auto@gmail.com"
   # 收件人列表（两套发送器共用：order_inventory 日报/周报 + wh_operation WMS 日报/效率报表）
   to:
-    - "waleed@mumuso.ae"              # Waleed Tariq
     - "jim@mumuso.ae"                 # Jim Huang
+    - "waleed@mumuso.ae"              # Waleed Tariq
     - "mohammed@mumuso.ae"            # MOHAMMED ABDUL QUALEQUE
     - "ahamed@mumuso.ae"              # AHAMED KABEER CHENGALA ABDULLA
     - "subramaniyan@mumuso.ae"        # SUBRAMANIYAN SIVAJI
@@ -307,7 +307,21 @@ sheets:
       - line_cnt
       - qty
 
-  - name: "12 配送满足率 Fill Rate"
+  - name: "12 配送差异率 Delivery Discrepancy Rate"
+    sql_file: "sheet_18_delivery_diff_rate.sql"
+    type: delivery_diff_rate
+    table: "omdeliver/umuntread/omexp"
+    # 说明: 按 品牌 × 月份 统计配送差异率（源 SQL 为 Brand_ID + Month 分组）
+    #       页面转置为「月份为行、品牌为列」，分上下两块：
+    #         第一块 配送数量差异率 QTY_RATE = Σ差异数量 ÷ Σ配送数量 × 1000（千分比）
+    #         第二块 SKU 差异率 sku_rate     = Σ差异行数 ÷ Σ明细行数 × 1000（千分比）
+    #       两块各含「合计」列（全品牌）与「合计」行（全月份），
+    #       均按整体重算（Σ分子 ÷ Σ分母），不是各月/各品牌的简单平均
+    # 排除: GDID 797733（双方约定不计差异的商品）
+    # 范围: 全历史（源系统最早单据 2025-09 起），不做滚动窗口截断
+    # 指标: QTY_RATE, sku_rate（另返回 Diff_Qty / Del_Qty / Dif_Rows / All_Rows 供合计重算）
+
+  - name: "13 配送满足率 Fill Rate"
     sql_file: "sheet_13_fill_rate.sql"
     type: fill_rate
     table: "dwd_outbound"
@@ -319,16 +333,16 @@ sheets:
     #       delivery_line_fill_rate(配送行数满足率 = 满足行数 ÷ 订单行数)
     # 维度: Store_ID × Brand_ID × Month
 
-  - name: "13 配送满足率分析 Fill Rate Analysis"
+  - name: "14 配送满足率分析 Fill Rate Analysis"
     sql_file: "sheet_14_fill_rate_analysis.sql"
     type: fill_rate_analysis
     table: "dwd_outbound"
     doc_types: ["9123000", "9123008"]
     # 说明: 门店 × 品牌 × 月份交叉矩阵（交叉表）
-    #       基础SQL与 Sheet 12 同源，程序端做透视处理
+    #       基础SQL与 Sheet 13 同源，程序端做透视处理
     #       行: 门店·品牌, 列: 月份, 值: 配送行数满足率%（行口径）
 
-  - name: "14 品牌配送满足率分析 Brand Fill Rate Analysis"
+  - name: "15 品牌配送满足率分析 Brand Fill Rate Analysis"
     sql_file: "sheet_17_brand_fill_rate.sql"
     type: brand_fill_rate
     table: "dwd_outbound"
@@ -338,7 +352,7 @@ sheets:
     #       ② 全品牌同一张折线图（X=月份，Y=配送行数满足率%）
     # 指标: order_line_count, delivered_line_count, delivery_line_fill_rate
 
-  - name: "15 每周作业监控 Weekly Operations"
+  - name: "16 每周作业监控 Weekly Operations"
     sql_file: "sheet_15_weekly_ops.sql"
     type: weekly_ops
     table: "imimportsum/imchecksum/iminstock/omexpsum/omdeliver"

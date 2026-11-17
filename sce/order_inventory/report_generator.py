@@ -355,7 +355,26 @@ class ReportGenerator:
              "block labels col A as type + brand, keeps a blank row between blocks and ends with an "
              "all-brand subtotal for that type. Four metrics: stores with variance, orders with variance, "
              "lines with variance, variance qty; no PCS MoM column."),
-            ("⑫ 配送满足率 Fill Rate（件数 + 行口径）", "12. Fill Rate (qty + line basis)",
+            ("⑫ 配送差异率 Delivery Discrepancy Rate", "12. Delivery Discrepancy Rate",
+             "按「月份 × 品牌」转置显示（月份为行、品牌为列），分上下两块："
+             "第一块配送数量差异率 QTY_RATE = Σ差异数量 ÷ Σ配送数量 × 1000；"
+             "第二块 SKU 差异率 sku_rate = Σ差异行数 ÷ Σ明细行数 × 1000；两者均为千分比（‰，4.17‰ = 0.417%）。"
+             "两块各含「合计」列（全品牌）与「合计」行（全月份），合计按整体重算（Σ分子 ÷ Σ分母），"
+             "不是各月或各品牌的简单平均。差异数量 = 短发差异单 + 超发差异单，按 配送单 + 货主 + 商品 关联；"
+             "已排除商品 797733。「-」表示该品牌该月没有配送记录。"
+             "与 ⑪ 的区别：⑪ 看差异的绝对量（门店数 / 单数 / 行数 / 数量），本页看差异占配送规模的比例，"
+             "可跨月份、跨品牌横向比较。",
+             "Transposed to month x brand (months as rows, brands as columns), in two blocks: "
+             "(1) delivery qty discrepancy rate QTY_RATE = sum of discrepancy qty / sum of delivered qty "
+             "x 1000; (2) SKU discrepancy rate sku_rate = sum of discrepancy lines / sum of detail lines "
+             "x 1000. Both are per-mille (‰, 4.17‰ = 0.417%). Each block has a Total column (all brands) "
+             "and a Total row (all months); totals are recomputed on the aggregate (sum numerator / sum "
+             "denominator), not a simple average across months or brands. Discrepancy qty = short-pick + "
+             "over-ship documents, linked by delivery no + owner + item; item 797733 is excluded. \"-\" "
+             "means the brand had no delivery in that month. Unlike sheet 11, which shows absolute "
+             "discrepancy volumes, this sheet shows discrepancy as a share of delivery volume, so months "
+             "and brands can be compared on a like-for-like basis."),
+            ("⑬ 配送满足率 Fill Rate（件数 + 行口径）", "13. Fill Rate (qty + line basis)",
              "件数口径：分配满足率 = 分配总量 ÷ 订单总量，配送满足率 = 配送总量 ÷ 订单总量；"
              "行口径（2026-11-11 新增）：订单行数、配送满足行数、配送行数满足率 = 满足行数 ÷ 订单行数，"
              "其中「满足行」= 该明细行 Delivery_Qty ≥ Order_Qty（整行足量配送）。合计行按整体重算（不是各行平均）。"
@@ -366,7 +385,7 @@ class ReportGenerator:
              "Order_Qty. The total row is recomputed on the aggregate, not averaged across rows. Scope: "
              "only Flag=100 documents, excluding 6 material categories (Category_No 201/202/103/118/120/507: "
              "store supplies, non-stock samples, GWP, material, accessories, N2)."),
-            ("⑬ 配送满足率分析 Fill Rate Analysis", "13. Fill Rate Analysis",
+            ("⑭ 配送满足率分析 Fill Rate Analysis", "14. Fill Rate Analysis",
              "「门店 · 品牌 × 月份」交叉表，值为配送行数满足率%（行口径，2026-11-11 起由件数口径改为行口径）。"
              "月份列与「年度合计」「月均」统一按百分比显示（% 前 2 位小数）。"
              "年度合计 = 窗口内 Σ满足行数 ÷ Σ订单行数（按行数整体重算，不是 12 个月百分比相加）；"
@@ -379,16 +398,16 @@ class ReportGenerator:
              "of the months with data (a typical-month view, a different basis from the annual figure). "
              "\"-\" means no outbound record in that month, which differs from 0.00% (orders exist but no "
              "line was fully delivered)."),
-            ("⑭ 品牌配送满足率分析 Brand Fill Rate Analysis", "14. Brand Fill Rate Analysis",
-             "只按「品牌 × 月份」聚合、不拆门店，口径与 ⑬ 相同（配送行数满足率）。"
+            ("⑮ 品牌配送满足率分析 Brand Fill Rate Analysis", "15. Brand Fill Rate Analysis",
+             "只按「品牌 × 月份」聚合、不拆门店，口径与 ⑭ 相同（配送行数满足率）。"
              "第一部分所有品牌放在同一张表里：品牌为行、月份为列（近 12 个月），单元格 = 满足率%，不分品牌分块、无空白分隔行；「-」表示该月无出库记录。"
              "第二部分为折线图，所有品牌画在同一张图上（X = 月份，Y = 满足率%），便于横向比较品牌间差距。",
-             "Aggregated by brand x month only (no store split), same basis as sheet 13. Part 1 puts all "
+             "Aggregated by brand x month only (no store split), same basis as sheet 14. Part 1 puts all "
              "brands in one table: brands as rows, months as columns (last 12 months), cell = fill rate %; "
              "no brand blocks and no blank separator rows; \"-\" means no outbound record in that month. "
              "Part 2 is a line chart with all brands on the same chart (X = month, Y = fill rate %) for easy "
              "comparison across brands."),
-            ("⑮ 每周作业监控", "15. Weekly Operations",
+            ("⑯ 每周作业监控", "16. Weekly Operations",
              "独立周报页：行 = 周一~周日 + Total，列 = 入库收货 / 入库上架 / 拣货(按行·按件) / 出库 / 考勤；"
              "数据范围固定为上周一~上周日，与日报的「今日/本周/本月」口径无关。"
              "按货主（Owner_ID）各建一页，页签名为「每周作业监控 Weekly Ops W01」这类形式，标题注明第几页；"
@@ -1916,6 +1935,224 @@ class ReportGenerator:
         return row + 1
 
     # ============================================================
+    # 特殊 Sheet: 配送差异率 Delivery Discrepancy Rate
+    # ============================================================
+    def add_delivery_diff_rate_sheet(self, data=None):
+        """
+        Sheet 12: 配送差异率（月份 × 品牌，千分比）
+
+        数据来源: sheet_18_delivery_diff_rate.sql -> @query:delivery_diff_rate
+        源 SQL 为「品牌 × 月份」分组，本页转置为「月份为行、品牌为列」，分上下两块：
+            第一块 配送数量差异率 QTY_RATE = Σ差异数量 ÷ Σ配送数量 × 1000
+            第二块 SKU 差异率      sku_rate = Σ差异行数 ÷ Σ明细行数 × 1000
+        两块各含「合计」列（全品牌）与「合计」行（全月份）；
+        合计一律按整体重算（Σ分子 ÷ Σ分母），不是各月 / 各品牌的简单平均。
+        单元格 "-" 表示该品牌在该月没有配送记录（与「差异率 0」不同）。
+        """
+        # 页签名受 Excel 31 字符上限约束，英文名缩写为 Diff Rate
+        ws = self.wb.create_sheet("12 配送差异率 Delivery Diff Rate")
+        rows = self._extract_rows(data, "delivery_diff_rate")
+
+        def _pick(r, *names):
+            """大小写不敏感取值（不同驱动返回的键大小写可能不同）"""
+            for n in names:
+                if n in r:
+                    return r[n]
+            low = {str(k).lower(): v for k, v in r.items()}
+            for n in names:
+                if n.lower() in low:
+                    return low[n.lower()]
+            return None
+
+        def _num(v):
+            try:
+                return float(v) if v is not None else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _rate(num, den):
+            """千分比：分子 ÷ 分母 × 1000；分母为 0 返回 None"""
+            d = _num(den)
+            return (float(num) / d * 1000.0) if d else None
+
+        # ---------- 汇总：{brand: {name, months: {month: {diff, del, dif_rows, all_rows}}}} ----------
+        brands: Dict[str, Dict[str, Any]] = {}
+        months_set = set()
+        for r in rows:
+            code = str(_pick(r, "Brand_ID") or "").strip()
+            if not code:
+                continue
+            info = brands.setdefault(
+                code, {"name": (_pick(r, "Brand_Name") or "").strip(), "months": {}}
+            )
+            m = str(_pick(r, "Month") or "").strip()
+            if not m:
+                continue
+            months_set.add(m)
+            info["months"][m] = {
+                "diff": _num(_pick(r, "Diff_Qty")),
+                "del": _num(_pick(r, "Del_Qty")),
+                "dif_rows": _num(_pick(r, "Dif_Rows")),
+                "all_rows": _num(_pick(r, "All_Rows")),
+            }
+
+        def _brand_order(b: str):
+            try:
+                return (0, int(b), "")
+            except (TypeError, ValueError):
+                return (1, 0, b)
+
+        ordered_brands = sorted(brands.keys(), key=_brand_order)
+        months = sorted(months_set)                    # 'YYYY-MM' 字典序即时间序
+
+        first_brand_col = 2
+        total_col = first_brand_col + len(ordered_brands)   # 合计列
+        last_col = total_col
+
+        # ---------- 标题 ----------
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_col)
+        c = ws.cell(row=1, column=1,
+                    value="⑫ 配送差异率  Delivery Discrepancy Rate"
+                          "（月份 × 品牌，值为千分比 ‰）")
+        c.font = FONT_TITLE
+        c.fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG,
+                             fill_type="solid")
+        c.alignment = ALIGN_CENTER
+        ws.row_dimensions[1].height = 25
+
+        def _band(r, text):
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=last_col)
+            cc = ws.cell(row=r, column=1, value=text)
+            cc.font = FONT_DASH_BAND
+            cc.fill = FILL_DARK_BLUE
+            cc.alignment = ALIGN_CENTER
+            ws.row_dimensions[r].height = 22
+
+        def _hdr(r):
+            cell = ws.cell(row=r, column=1, value="月份\nMonth")
+            cell.font = FONT_HEADER
+            cell.alignment = ALIGN_CENTER
+            cell.fill = PatternFill(start_color=COLOR_HEADER_BG,
+                                    end_color=COLOR_HEADER_BG, fill_type="solid")
+            cell.border = THIN_BORDER
+            for i, b in enumerate(ordered_brands):
+                cell = ws.cell(row=r, column=first_brand_col + i,
+                               value=self._brand_label(b, brands[b]["name"]))
+                cell.font = FONT_HEADER
+                cell.alignment = ALIGN_CENTER
+                cell.fill = PatternFill(start_color=COLOR_HEADER_BG,
+                                        end_color=COLOR_HEADER_BG, fill_type="solid")
+                cell.border = THIN_BORDER
+            cell = ws.cell(row=r, column=total_col, value="合计\nTotal")
+            cell.font = FONT_HEADER
+            cell.alignment = ALIGN_CENTER
+            cell.fill = PatternFill(start_color=COLOR_HEADER_BG,
+                                    end_color=COLOR_HEADER_BG, fill_type="solid")
+            cell.border = THIN_BORDER
+
+        def _block(band_row, band_text, num_key, den_key):
+            """渲染一块（一个指标）：返回下一可用行号"""
+            _band(band_row, band_text)
+            hdr_row = band_row + 1
+            _hdr(hdr_row)
+
+            r = hdr_row + 1
+            if not months:
+                ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=last_col)
+                cc = ws.cell(row=r, column=1, value="暂无配送差异率数据")
+                cc.font = FONT_DATA
+                cc.alignment = ALIGN_CENTER
+                cc.border = THIN_BORDER
+                return r + 2
+
+            # 各品牌全月合计（供合计行）
+            brand_sum = {b: {"num": 0.0, "den": 0.0} for b in ordered_brands}
+            for m in months:
+                ws.cell(row=r, column=1, value=m)
+                month_num = month_den = 0.0
+                for i, b in enumerate(ordered_brands):
+                    cell_data = brands[b]["months"].get(m)
+                    cell = ws.cell(row=r, column=first_brand_col + i)
+                    if cell_data is None:
+                        cell.value = NO_DATA
+                    else:
+                        rate = _rate(cell_data[num_key], cell_data[den_key])
+                        cell.value = NO_DATA if rate is None else round(rate, 3)
+                        cell.number_format = "0.000"
+                        month_num += cell_data[num_key]
+                        month_den += cell_data[den_key]
+                        brand_sum[b]["num"] += cell_data[num_key]
+                        brand_sum[b]["den"] += cell_data[den_key]
+                # 该月全品牌合计
+                cell = ws.cell(row=r, column=total_col)
+                rate = _rate(month_num, month_den)
+                cell.value = NO_DATA if rate is None else round(rate, 3)
+                cell.number_format = "0.000"
+
+                for ci in range(1, last_col + 1):
+                    cc = ws.cell(row=r, column=ci)
+                    cc.font = FONT_NODATA if cc.value == NO_DATA else FONT_DATA
+                    cc.alignment = ALIGN_CENTER
+                    cc.border = THIN_BORDER
+                r += 1
+
+            # 合计行：各品牌全月整体重算
+            ws.cell(row=r, column=1, value="合计 Total")
+            for i, b in enumerate(ordered_brands):
+                cell = ws.cell(row=r, column=first_brand_col + i)
+                rate = _rate(brand_sum[b]["num"], brand_sum[b]["den"])
+                cell.value = NO_DATA if rate is None else round(rate, 3)
+                cell.number_format = "0.000"
+            cell = ws.cell(row=r, column=total_col)
+            rate = _rate(sum(v["num"] for v in brand_sum.values()),
+                         sum(v["den"] for v in brand_sum.values()))
+            cell.value = NO_DATA if rate is None else round(rate, 3)
+            cell.number_format = "0.000"
+            for ci in range(1, last_col + 1):
+                cc = ws.cell(row=r, column=ci)
+                cc.font = FONT_TOTAL
+                cc.alignment = ALIGN_CENTER
+                cc.fill = PatternFill(start_color=COLOR_TOTAL_BG,
+                                      end_color=COLOR_TOTAL_BG, fill_type="solid")
+                cc.border = THIN_BORDER
+            return r + 2
+
+        row = 2
+        row = _block(
+            row,
+            "第一部分　配送数量差异率 QTY_RATE（Σ差异数量 ÷ Σ配送数量 × 1000，‰）",
+            "diff", "del",
+        )
+        row = _block(
+            row,
+            "第二部分　SKU 差异率 sku_rate（Σ差异行数 ÷ Σ明细行数 × 1000，‰）",
+            "dif_rows", "all_rows",
+        )
+
+        # 脚注
+        note_row = row
+        ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=last_col)
+        cc = ws.cell(
+            row=note_row, column=1,
+            value=("注：千分比 ‰（4.17‰ = 0.417%）。差异数量 = 短发差异单 + 超发差异单，"
+                   "按 配送单 + 货主 + 商品 关联；已排除商品 797733。"
+                   "「-」= 该品牌该月无配送记录，「0」= 有配送但无差异。"
+                   "合计行 / 合计列按整体重算，非简单平均。"
+                   "当月为月中数据（截至报表基准日），分母偏小，比率波动大于完整月份，属正常。"),
+        )
+        cc.font = FONT_SMALL
+        cc.alignment = ALIGN_LEFT
+        ws.row_dimensions[note_row].height = 18
+
+        # 列宽
+        ws.column_dimensions[get_column_letter(1)].width = 12
+        for i in range(len(ordered_brands)):
+            ws.column_dimensions[get_column_letter(first_brand_col + i)].width = 14
+        ws.column_dimensions[get_column_letter(total_col)].width = 12
+        ws.freeze_panes = "B4"
+        return ws
+
+    # ============================================================
     # 特殊 Sheet: 库存 Inventory
     # ============================================================
     def add_inventory_sheet(self, data=None):
@@ -2793,8 +3030,8 @@ class ReportGenerator:
     # ============================================================
     def add_fill_rate_sheet(self, data=None):
         """Sheet 13: 配送满足率"""
-        ws = self.wb.create_sheet("12 配送满足率 Fill Rate")
-        ws.append(["⑫ 配送满足率 Fill Rate（按门店 / 品牌 / 月份明细，件数口径 + 行口径）"])
+        ws = self.wb.create_sheet("13 配送满足率 Fill Rate")
+        ws.append(["⑬ 配送满足率 Fill Rate（按门店 / 品牌 / 月份明细，件数口径 + 行口径）"])
         ws.merge_cells("A1:M1")
         ws["A1"].font = FONT_TITLE
         ws["A1"].fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
@@ -2930,7 +3167,7 @@ class ReportGenerator:
     # ============================================================
     def add_fill_rate_analysis_sheet(self, data=None):
         """Sheet 14: 配送满足率分析（交叉表：门店·品牌 × 月份）"""
-        ws = self.wb.create_sheet("13 配送满足率分析 Fill Rate Analysis")
+        ws = self.wb.create_sheet("14 配送满足率分析 Fill Rate Analysis")
 
         # 固定列头
         fixed_headers = [
@@ -2952,7 +3189,7 @@ class ReportGenerator:
         # 末列「配送满足率%」已按需求删除，只保留 年度合计 / 月均
         headers = fixed_headers + months + ["年度合计\nAnnual", "月均\nMonthly Avg"]
 
-        ws.append(["⑬ 配送满足率分析 Fill Rate Analysis（门店 × 品牌 × 月份交叉，值为配送行数满足率%）　注：「-」= 该月无出库记录，非满足率 0%"])
+        ws.append(["⑭ 配送满足率分析 Fill Rate Analysis（门店 × 品牌 × 月份交叉，值为配送行数满足率%）　注：「-」= 该月无出库记录，非满足率 0%"])
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
         ws["A1"].font = FONT_TITLE
         ws["A1"].fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
@@ -3092,7 +3329,7 @@ class ReportGenerator:
         """
         # 页签名受 Excel 31 字符上限约束，故英文名缩写为 Brand Fill Rate；
         # 完整名称见 A1 标题与 config.yml 的页名。
-        ws = self.wb.create_sheet("14 品牌配送满足率分析 Brand Fill Rate")
+        ws = self.wb.create_sheet("15 品牌配送满足率分析 Brand Fill Rate")
 
         # ---------- 12 个月窗口（与 13 页同口径，跟随报表基准日）----------
         now = getattr(self, "report_date", None) or datetime.now()
@@ -3139,7 +3376,7 @@ class ReportGenerator:
 
         # ---------- 标题 ----------
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_col)
-        ws["A1"] = "⑭ 品牌配送满足率分析 Brand Fill Rate Analysis（品牌 × 月份，配送行数满足率）"
+        ws["A1"] = "⑮ 品牌配送满足率分析 Brand Fill Rate Analysis（品牌 × 月份，配送行数满足率）"
         ws["A1"].font = FONT_TITLE
         ws["A1"].fill = PatternFill(start_color=COLOR_TITLE_BG, end_color=COLOR_TITLE_BG, fill_type="solid")
         ws["A1"].alignment = ALIGN_CENTER
@@ -3680,6 +3917,8 @@ class ReportGenerator:
         self.add_inventory_sheet(data_map.get("inventory"))
         self.add_slow_moving_sheet(data_map.get("slow_moving"))
         self.add_delivery_variance_sheet(data_map.get("delivery_variance"))
+        # 配送差异率：源 SQL 为「品牌 × 月份」，本页转置为「月份为行、品牌为列」，分数量/SKU 两块
+        self.add_delivery_diff_rate_sheet(data_map.get("delivery_diff_rate"))
         self.add_fill_rate_sheet(data_map.get("fill_rate"))
         self.add_fill_rate_analysis_sheet(data_map.get("fill_rate_analysis"))
         # 品牌配送满足率分析：只按品牌 × 月份聚合，第二块为全品牌折线图
