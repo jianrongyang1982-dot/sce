@@ -325,12 +325,14 @@ class ReportGenerator:
              "Each of the 7 storage locations has SKU Count / Qty / Amount columns, plus total Qty and total "
              "Amount. Locations are extensible (insert 3 columns before the total column)."),
             ("⑩ 呆滞库存 Slow-moving", "10. Slow-moving stock",
-             "按品牌分行，给出 4 档动销 SKU 数：≤30 / 31-90 / 91-180 / >180 天，各档对应库存金额，"
-             "另含合计、各档占比% 与呆滞率（不再单列商品品项 Sku_Count）；呆滞率 =（91-180 + >180）÷ 合计。"
+             "按品牌分行，4 档动销天数（≤30 / 31-90 / 91-180 / >180）：每档 SKU 数与其库存金额相邻排列"
+             "（0-30d SKU → 0-30 Amt → 31-90d SKU → 31-90 Amt → …），其后为合计 SKU / 合计金额、"
+             "各档占比% 与呆滞率；呆滞率 =（91-180 + >180）÷ 合计 SKU（不再单列商品品项 Sku_Count）。"
              "金额 = 库存数量 × 建议零售价（adviceprice）；品牌在商品主数据中无建议零售价时金额显示 - 且不计入合计。",
-             "One row per brand with the number of active SKUs in 4 aging buckets: <=30 / 31-90 / 91-180 / "
-             ">180 days, each bucket's stock amount, plus the total, each bucket share (%) and the "
-             "slow-moving rate ((91-180 + >180) / total). Sku_Count is no longer listed separately. "
+             "One row per brand, 4 aging buckets (<=30 / 31-90 / 91-180 / >180 days): each bucket's SKU count "
+             "is immediately followed by that bucket's stock amount (0-30d SKU, 0-30 Amt, 31-90d SKU, "
+             "31-90 Amt, ...), then total SKU / total amount, each bucket share (%) and the slow-moving rate "
+             "((91-180 + >180) / total SKU). Sku_Count is no longer listed separately. "
              "Amount = stock qty x advice price; brands with no advice price in the item master show - and "
              "are excluded from the total."),
             ("⑪ 配送差异 Delivery Discrepancy", "11. Delivery Discrepancy",
@@ -2079,22 +2081,30 @@ class ReportGenerator:
         """Sheet 10: 呆滞库存（按品牌 · 动销天数分档：SKU 数 + 库存金额）"""
         ws = self.wb.create_sheet("10 呆滞库存 Slow-moving")
 
-        # 列序（17 列）：A 品牌编码 / B 品牌名称
-        #   C~F 四档动销 SKU 数 / G 合计 SKU
-        #   H~K 四档库存金额 / L 合计金额
-        #   M~P 各档占比% / Q 呆滞率%
+        # 列序（17 列）——每档 SKU 与其金额相邻，与邮件正文 5.2 的分组口径一致：
+        #   A 品牌编码 / B 品牌名称
+        #   C ≤30天 SKU    / D ≤30金额
+        #   E 31-90天 SKU  / F 31-90金额
+        #   G 91-180天 SKU / H 91-180金额
+        #   I >180天 SKU   / J >180金额
+        #   K 合计 SKU     / L 合计金额
+        #   M~P 各档占比%  / Q 呆滞率%
         headers = [
             "品牌编码\nBrand Code", "品牌名称\nBrand Name",
-            "≤30天\n0-30d", "31-90天\n31-90d", "91-180天\n91-180d", ">180天\n>180d",
-            "合计\nTotal",
-            "≤30金额\n0-30 Amt", "31-90金额\n31-90 Amt",
-            "91-180金额\n91-180 Amt", ">180金额\n>180 Amt",
-            "合计金额\nTotal Amt",
+            "≤30天 SKU\n0-30d SKU", "≤30金额\n0-30 Amt",
+            "31-90天 SKU\n31-90d SKU", "31-90金额\n31-90 Amt",
+            "91-180天 SKU\n91-180d SKU", "91-180金额\n91-180 Amt",
+            ">180天 SKU\n>180d SKU", ">180金额\n>180 Amt",
+            "合计 SKU\nTotal SKU", "合计金额\nTotal Amt",
             "≤30占比%\n0-30%", "31-90占比%\n31-90%",
             "91-180占比%\n91-180%", ">180占比%\n>180%", "呆滞率%\nSlow Rate",
         ]
         ncol = len(headers)                 # 17
-        amt_start, amt_end = 8, 12          # H~L 金额区（含合计金额）
+        SKU_COLS = (3, 5, 7, 9)             # 四档 SKU 所在列
+        AMT_COLS = (4, 6, 8, 10)            # 四档金额所在列（与 SKU 一一相邻）
+        COL_TOTAL_SKU, COL_TOTAL_AMT = 11, 12
+        PCT_COLS = (13, 14, 15, 16)
+        COL_SLOW = 17
 
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
         c = ws.cell(row=1, column=1,
@@ -2144,29 +2154,40 @@ class ReportGenerator:
 
                 ws.cell(row=row, column=1, value=r.get("Brand_ID"))
                 ws.cell(row=row, column=2, value=(r.get("Brand_Name") or "").strip())
-                # C~G：四档 SKU 数 + 合计
-                for i, v in enumerate([b30, b90, b180, bmore, total], start=3):
-                    ws.cell(row=row, column=i, value=v).number_format = "#,##0"
-                # H~L：四档库存金额 + 合计金额
-                for i, v in enumerate([a30, a90, a180, amore, amt_total], start=amt_start):
-                    cell = ws.cell(row=row, column=i, value=v if priced else NO_DATA)
+                # C/D、E/F、G/H、I/J：每档 SKU 与其金额相邻
+                for sku_col, amt_col, sku_v, amt_v in (
+                    (3, 4, b30, a30), (5, 6, b90, a90),
+                    (7, 8, b180, a180), (9, 10, bmore, amore),
+                ):
+                    ws.cell(row=row, column=sku_col, value=sku_v).number_format = "#,##0"
+                    cell = ws.cell(row=row, column=amt_col,
+                                   value=amt_v if priced else NO_DATA)
                     if priced:
                         cell.number_format = "#,##0.00"
                     else:
                         cell.font = FONT_NODATA
+                # K / L：合计 SKU + 合计金额
+                ws.cell(row=row, column=COL_TOTAL_SKU,
+                        value=total).number_format = "#,##0"
+                cell = ws.cell(row=row, column=COL_TOTAL_AMT,
+                               value=amt_total if priced else NO_DATA)
+                if priced:
+                    cell.number_format = "#,##0.00"
+                else:
+                    cell.font = FONT_NODATA
                 if not priced:
                     no_price_brands.append(str(r.get("Brand_ID")))
 
-                # 各档占比 = 该档 SKU 数 / 合计 SKU（C~F / G）
-                for c, src in zip(range(13, 17), range(3, 7)):
+                # 各档占比 = 该档 SKU 数 / 合计 SKU（C/E/G/I ÷ K）
+                for pct_col, sku_col in zip(PCT_COLS, SKU_COLS):
                     ws.cell(
-                        row=row, column=c,
-                        value=f"=IF($G{row}=0,0,{get_column_letter(src)}{row}/$G{row})",
+                        row=row, column=pct_col,
+                        value=f"=IF($K{row}=0,0,{get_column_letter(sku_col)}{row}/$K{row})",
                     ).number_format = "0.00%"
-                # 呆滞率 = (91-180天 + >180天) / 合计 SKU → (E+F)/G
+                # 呆滞率 = (91-180天 + >180天) / 合计 SKU → (G+I)/K
                 ws.cell(
-                    row=row, column=17,
-                    value=f"=IF($G{row}=0,0,(E{row}+F{row})/$G{row})",
+                    row=row, column=COL_SLOW,
+                    value=f"=IF($K{row}=0,0,(G{row}+I{row})/$K{row})",
                 ).number_format = "0.00%"
 
                 for c in range(1, ncol + 1):
@@ -2176,7 +2197,7 @@ class ReportGenerator:
                     cell.border = THIN_BORDER
                 # 无价格品牌：金额列在统一套用 FONT_DATA 后再置灰
                 if not priced:
-                    for c in range(amt_start, amt_end + 1):
+                    for c in AMT_COLS + (COL_TOTAL_AMT,):
                         ws.cell(row=row, column=c).font = FONT_NODATA
                 row += 1
             total_row = row
@@ -2185,21 +2206,21 @@ class ReportGenerator:
         ws.cell(row=total_row, column=1, value="合计 Total")
         ws.merge_cells(f"A{total_row}:B{total_row}")
         if rows:
-            # C~G（四档 SKU + 合计）、H~L（四档金额 + 合计金额）分别求和
-            for c in range(3, amt_end + 1):
+            # C~L：四档 SKU / 四档金额 / 合计 SKU / 合计金额 逐列求和
+            for c in range(3, COL_TOTAL_AMT + 1):
                 col_letter = get_column_letter(c)
                 ws.cell(row=total_row, column=c,
                         value=f"=SUM({col_letter}{start_row}:{col_letter}{total_row - 1})")
             # 合计占比按整体计算，而非各行平均
-            for c, src in zip(range(13, 17), range(3, 7)):
-                src_letter = get_column_letter(src)
+            for pct_col, sku_col in zip(PCT_COLS, SKU_COLS):
+                sku_letter = get_column_letter(sku_col)
                 ws.cell(
-                    row=total_row, column=c,
-                    value=f"=IF($G{total_row}=0,0,{src_letter}{total_row}/$G{total_row})",
+                    row=total_row, column=pct_col,
+                    value=f"=IF($K{total_row}=0,0,{sku_letter}{total_row}/$K{total_row})",
                 ).number_format = "0.00%"
             ws.cell(
-                row=total_row, column=17,
-                value=f"=IF($G{total_row}=0,0,(E{total_row}+F{total_row})/$G{total_row})",
+                row=total_row, column=COL_SLOW,
+                value=f"=IF($K{total_row}=0,0,(G{total_row}+I{total_row})/$K{total_row})",
             ).number_format = "0.00%"
 
         for c in range(1, ncol + 1):
@@ -2208,9 +2229,9 @@ class ReportGenerator:
             cell.alignment = ALIGN_CENTER
             cell.fill = PatternFill(start_color=COLOR_TOTAL_BG, end_color=COLOR_TOTAL_BG, fill_type="solid")
             cell.border = THIN_BORDER
-            if 3 <= c <= 7:
+            if c in SKU_COLS or c == COL_TOTAL_SKU:
                 cell.number_format = "#,##0"
-            elif amt_start <= c <= amt_end:
+            elif c in AMT_COLS or c == COL_TOTAL_AMT:
                 cell.number_format = "#,##0.00"
 
         # 脚注：说明金额口径与无价格品牌
@@ -2228,6 +2249,12 @@ class ReportGenerator:
             ws.row_dimensions[note_row].height = 18
 
         widths = {1: 10, 2: 16}
+        for c in SKU_COLS + (COL_TOTAL_SKU,):
+            widths[c] = 11                  # SKU 数短，列窄
+        for c in AMT_COLS + (COL_TOTAL_AMT,):
+            widths[c] = 16                  # 金额列宽，避免 ####
+        for c in PCT_COLS + (COL_SLOW,):
+            widths[c] = 11
         for c in range(1, ncol + 1):
             ws.column_dimensions[get_column_letter(c)].width = widths.get(c, 14)
         ws.freeze_panes = "C3"
