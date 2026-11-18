@@ -16,6 +16,12 @@
   python main.py --sql-job dwd_category_fill          手动执行 SQL 作业 (services/dbsync/*.sql)
   python main.py --sql-job dwd_category_fill --dry-run 试跑后回滚, 只看影响行数
 
+  环境切换 (dev / prod):
+  python main.py --env dev --report daily --no-email  用 config.dev.yml 覆盖层 (连测试库)
+  python main.py --env dev --wms-check                按 dev 口径体检
+  set SCE_ENV=dev && python main.py                   常驻调度按 dev 跑 (Windows)
+  不传 --env / SCE_ENV 时等于 prod: 只读 config.yml, 与旧版行为完全一致。
+
   等价写法: python -m sce.run <同上参数>
 
 凭据: config.yml 只写 ${DB_PASSWORD} / ${SMTP_PASSWORD} 占位符, 不含真实值。
@@ -49,7 +55,36 @@ PROJECT_ROOT = os.path.dirname(APP_DIR)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-import sce.engine as engine
+
+def _bootstrap_profile(argv):
+    """把 --env <name> 写进 SCE_ENV; 必须早于 import sce.engine。
+
+    sce/engine.py 在**模块级**就调用 config.load_config(), 那时命令行还没解析,
+    只有环境变量能影响它。命令行 --env 优先级高于已存在的 SCE_ENV。
+    不传 --env 时沿用 SCE_ENV (常驻调度用 `set SCE_ENV=dev` 即可)。
+    """
+    name = ""
+    for i, arg in enumerate(argv):
+        if arg == "--env" and i + 1 < len(argv):
+            name = argv[i + 1].strip()
+            break
+        if arg.startswith("--env="):
+            name = arg.split("=", 1)[1].strip()
+            break
+    if name:
+        os.environ["SCE_ENV"] = name.lower()
+    return os.environ.get("SCE_ENV", "").strip().lower()
+
+
+_bootstrap_profile(sys.argv[1:])
+
+try:
+    import sce.engine as engine
+except FileNotFoundError as _exc:
+    # engine 在模块级就 load_config(); --env 指定的覆盖层缺失时只有这一处会抛,
+    # 直接给一行中文提示, 不用 FileNotFoundError 堆栈糊住命令行。
+    print(f"[!] {_exc}")
+    sys.exit(2)
 import sce.report_jobs as report_jobs
 import sce.sql_jobs as sql_jobs
 from sce import config as app_config
@@ -278,6 +313,23 @@ def setup_schedule():
     return registered
 
 
+def _print_env_banner():
+    """启动横幅: 显性打印当前 profile 与目标库, 避免 dev/prod 混跑。
+
+    覆盖层没改 database.host 时打 [!] 告警 —— 那意味着 --env dev 其实还在
+    连生产库, 写库类任务(同步 / SQL 作业)会真实改数据。
+    """
+    info = app_config.profile_info()
+    prof = info.get("profile") or "prod"
+    files = " + ".join(os.path.basename(p) for p in (info.get("loaded") or [])) or "?"
+    db = engine.DATABASE or {}
+    print(f"[ENV] profile={prof}  配置={files}")
+    print(f"[ENV] 数据库: {db.get('host')}:{db.get('port')}/{db.get('database')}")
+    if info.get("override") and info.get("same_db"):
+        print(f"[!] {prof} profile 仍指向生产库 ({db.get('host')}), "
+              f"请修改 {os.path.basename(info['override'])} 的 database.host")
+
+
 def main():
     # 控制台编码兜底: Windows 默认 GBK 代码页, 打印 ⚠ / ≥ / · 等非 GBK 字符会抛
     # UnicodeEncodeError 直接终止 CLI（曾使打包版 --wms-check 崩溃）。
@@ -292,6 +344,9 @@ def main():
     # 都先初始化主日志与 sql_error.log 两个 handler, 保证所有模块写同一组文件。
     from sce.logging_setup import setup_logging
     setup_logging()
+
+    # 环境横幅: 先告诉人「现在连的是哪个库」, 再干活。
+    _print_env_banner()
 
     args = sys.argv[1:]
 

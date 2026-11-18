@@ -32,8 +32,10 @@ class MailSender:
         self.use_tls = config.get("use_tls", True)
         self.use_ssl = config.get("use_ssl", False)
         self.from_address = config.get("from_address", self.smtp_user)
-        self.to_list: List[str] = config.get("to", [])
-        self.cc_list: List[str] = config.get("cc", [])
+        # 兜底用 `or []` 而非 get(key, [])：YAML 里写成 `cc:`（空值）时解析为 None，
+        # dict.get 的默认值不生效，send_report 里 `for x in cc_list` 会直接 TypeError。
+        self.to_list: List[str] = config.get("to") or []
+        self.cc_list: List[str] = config.get("cc") or []
         self.subject_template = config.get("subject_template", "[仓库日报] 运营统计日报 - {date}")
         # email.provider = gmail_api 时走统一 Gmail API OAuth2 通道；
         # 为 None 时保留原 smtplib 逻辑（回退用）。

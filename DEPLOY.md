@@ -147,6 +147,41 @@ D:\WestlakeGroup\code\Project\
 
 `sce/wh_operation/efficiency_service.py::resolve_period()` 返回 `biz_date - (N-1) ~ biz_date`，例如业务日 `2026-11-04` → `2026-10-06 ~ 2026-11-04`，**含当天**。8 张效率页 SQL 均为 `date(...) >= :startDate AND date(...) <= :endDate`（含边界），工作簿标题与邮件主题 `{period}` 都显示该区间。改回月初至今把 `date_range` 设为 `MTD`（此时 `last_n_days` 不生效）；`CUSTOM` 尚未配置固定起止日，会告警并回退 MTD。
 
+### 4.1.1 环境 profile：dev / prod（2026-11-18 新增）
+
+**`config.yml` 是生产基准，`config.<profile>.yml` 是差异覆盖层。** 需要连测试库时不要改基准文件，只新增覆盖层。
+
+| 项 | 说明 |
+| --- | --- |
+| 基准 | `sce/config.yml`（打包态 exe 同级 `config.yml`） |
+| 覆盖层 | 同目录 `config.<profile>.yml`，如 `sce/config.dev.yml` |
+| 触发 | `--env dev`（命令行）或 `SCE_ENV=dev`（环境变量）；两者都没有 = `prod` |
+| 合并 | dict 递归合并；**list 与标量整体替换**（`email.to` 写了就整段换掉，不追加） |
+| 加载点 | `sce/config.py::load_config()`，`sce/run.py` 在 import engine 之前把 `--env` 写进 `SCE_ENV`（engine 在模块级就加载配置） |
+
+```bash
+python main.py --env dev --report daily --no-email   # 用 dev 覆盖层出表，不发信
+python main.py --env dev --wms-check                 # 按 dev 口径体检
+set SCE_ENV=dev && python main.py                    # Windows 常驻调度
+export SCE_ENV=dev && python main.py                 # bash / Git Bash
+python main.py --list                                # 不传 = prod，行为与旧版完全一致
+```
+
+四条硬规则：
+
+1. **覆盖层缺失即硬失败**。`--env dev` 但 `config.dev.yml` 不存在 → 直接报错退出（退出码 2），**绝不静默回落生产库**，否则就是「以为在测试、其实在写生产」。
+2. **启动横幅必打印目标库**。每次运行首两行是 `[ENV] profile=… 配置=…` 与 `[ENV] 数据库: host:port/db`。若覆盖层没改 `database.host`，追加 `[!] dev profile 仍指向生产库`——此时同步服务 / SQL 作业会**真实修改生产数据**，务必先改地址。
+3. **覆盖层不进 exe**。`build_exe.py` 打包前把 `sce/config.*.yml` 一并移入 `.build_shelter/`，打包结束还原；`dist/` 只放基准 `config.yml`。
+4. **口令仍走 `.env`，不写覆盖层**。开发机项目根 `.env` 填测试库口令即可；覆盖层只放连接参数差异（host / port / user / database）。
+
+当前 `sce/config.dev.yml` 只写了两处差异：`email.to`（dev 只发 jim 与 wmsp.manager，**整段替换**）与注释状态的 `database` 段（取消注释填 `host` 即生效，`port`/`user` 不写则继承）。**不要整份复制 `config.yml` 到覆盖层**——`sheets` / `wms_daily.sheets` 是列表、会整体替换，复制等于把页配置冻结在那一刻，以后基准新增页面 dev 下永远看不到。
+
+另外 `schedule.enabled` 是 APScheduler 时代遗留字段，**当前没有任何代码读取**（实际调度硬编码在 `sce/run.py::SCHEDULE_CONFIG`）。dev 下要避免定时器跑生产，唯一办法是不启动常驻调度（不执行不带子命令的 `python main.py`），只用 `--report` / `--sql-job` 手动触发。
+
+**测试库口令与生产不同时**：不要改根 `.env` 的 `DB_PASSWORD`——改完 `--env prod` 就连不上生产了。正确做法是在根 `.env` 追加一行 `DB_PASSWORD_DEV=...`，覆盖层里写 `password: "${DB_PASSWORD_DEV}"`。`load_config()` 的顺序是「yaml 合并 → `_resolve_env()` 解析占位符」，所以覆盖层里的占位符一定生效，两套口令并存、互不影响。
+
+`--wms-check` 的「配置加载」一项也会带上 profile 标识，例如 `库 iscewmsdb@…（profile=dev，覆盖层 config.dev.yml，[!] 仍指向生产库）`。
+
 ### 4.2 凭据与安全
 
 **核心原则：配置与凭据分离。** `sce/config.yml` / `dist/config.yml` 只写占位符，是可提交模板；真实值只存在于本机 `.env`（或同名系统环境变量）。
@@ -388,6 +423,8 @@ main.exe                 # 常驻调度
 | `... --no-email`                                                               | 搭配 `--report`，只出表不发信 |  是  |  否  |
 | `python main.py --wms-check`                                                   | 只读部署预检               |  是  |  否  |
 | `python main.py --wms-daily --wms-efficiency --wms-dry-run`                    | 离线样例出表 6+8 页         |  否  |  否  |
+| `python main.py --env dev <任意子命令>`                                           | 改用 `config.dev.yml` 覆盖层（连测试库） |  按子命令 | 按子命令 |
+| `set SCE_ENV=dev && python main.py`                                            | 常驻调度按 dev 跑（等价于每次带 `--env dev`） |  是  | 按任务 |
 | `python -m sce.wh_operation.cli --dry-run`                                     | 离线样例出表 6+8 页         |  否  |  否  |
 | `python -m sce.wh_operation.cli --once --no-mail`                              | 立即跑一次，只出表            |  是  |  否  |
 | `python -m sce.wh_operation.cli --once --only efficiency`                      | 只跑效率报表（默认发信）         |  是  |  是  |

@@ -136,8 +136,15 @@ def check_config(s: Settings, rep: Report) -> None:
         problems.append("email.to 收件人为空")
     channel = ("Gmail API OAuth2" if s.mail.gmail is not None
                else f"SMTP {s.mail.host}:{s.mail.port}")
+    # 环境标识写进体检结论: 只看库地址容易误判「连的是测试库还是生产库」。
+    info = app_config.profile_info()
+    prof = info.get("profile") or "prod"
+    db_note = f"库 {s.db.database}@{s.db.host}:{s.db.port}"
+    if info.get("override"):
+        db_note += (f"（profile={prof}，覆盖层 {Path(info['override']).name}"
+                    + ("，[!] 仍指向生产库" if info.get("same_db") else "") + "）")
     detail = ("；".join(problems)
-              or f"库 {s.db.database}@{s.db.host}:{s.db.port}，发信 {channel}，收件人 {len(s.mail.to)} 个")
+              or f"{db_note}，发信 {channel}，收件人 {len(s.mail.to)} 个")
 
     # 「系统环境变量优先」是既定约定，但陈旧的同名变量会悄悄顶掉 .env 里的
     # 真实凭据，症状只是「口令明明对却报 535 / 连接被关闭」。只报键名，绝不回显值。

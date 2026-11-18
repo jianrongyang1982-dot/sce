@@ -1,0 +1,51 @@
+# ============================================================================
+# 环境覆盖层: dev  (sce/config.dev.yml)
+# ============================================================================
+# 只在 `--env dev` 或 `SCE_ENV=dev` 时加载, 深合并到同目录的 config.yml 之上。
+#
+# 唯一的规矩: 只写与生产不同的键。
+# 不要整份复制 config.yml 过来 —— sheets / wms_daily.sheets 这类**列表是整体替换**,
+# 复制一份等于把当前页配置冻结在此文件里。以后 config.yml 新增页面或改口径,
+# dev 下永远看不到, 排障时只会怀疑「代码没生效」。
+#
+# 合并规则:
+#   - dict 递归合并 (database 只改 host, 其余 port/user/database 自动继承)
+#   - list 与标量整体替换 (email.to 写了就整段替换, 不做追加)
+#
+# 安全约束:
+#   - 本文件不会被打进 exe: build_exe.py 打包前会把它移出 sce/ 目录
+#   - 口令仍走 .env, 不写在这里
+#   - 若 database.host 与 config.yml 相同, 启动横幅会打印
+#     "[!] dev profile 仍指向生产库"
+#
+# 用法:
+#   python main.py --env dev --report daily --no-email
+#   python main.py --env dev --wms-check
+#   set SCE_ENV=dev && python main.py
+# ============================================================================
+
+# ---- 邮件: dev 只发给指定的人, 不打扰生产收件人 ----
+# 下面这行是「整段替换」: 生效后收件人只有这两人, config.yml 里其余 10 人不会收到。
+email:
+  to:
+    - "jim@mumuso.ae"           # Jim Huang
+    - "wmsp.manager@mumuso.ae"  # Yang Jianrong
+  # 必须写 [] 而不是留空。留空会解析成 null, 日报发信遍历 cc 时会 TypeError。
+  cc: []
+
+# ---- 数据库: 连测试库时取消注释并填写 ----
+# 整段保持注释 = 沿用 config.yml 的生产库(启动会告警)。
+# 注意: 同步服务 / SQL 作业在 dev 下若仍指向生产库, 会真实改数据。
+# database:
+#   host: "10.0.0.0"            # TODO 测试库地址
+#   port: 6883                  # 不写则继承
+#   user: "wms@roc#rocob"       # 不写则继承
+#   database: "iscewmsdb_dev"
+#   # 测试库口令与生产不同时, 别改根 .env 的 DB_PASSWORD (会让 --env prod 失效),
+#   # 改为在根 .env 追加一行 DB_PASSWORD_DEV=xxx, 这里引用它:
+#   password: "${DB_PASSWORD_DEV}"
+
+# ---- 调度: 没有配置开关 ----
+# config.yml 的 schedule.enabled 是 APScheduler 时代遗留, 当前**没有任何代码读取**
+# (实际调度硬编码在 sce/run.py::SCHEDULE_CONFIG)。dev 下要避免定时器跑生产,
+# 只能不执行不带子命令的 `python main.py`(常驻调度), 只用手动 --report / --sql-job。

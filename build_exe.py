@@ -23,6 +23,8 @@ DBSyncMiddleware PyInstaller 打包脚本
   真实值放本机 .env: 开发态项目根 .env, 打包态 dist/.env (exe 同级)。
   打包时本脚本会临时搬走 sce/output/ 与本机凭据, 避免被 --add-data 打进 exe,
   结束后原样还原。.env / output/ / gmail_*.json 均由 .gitignore 忽略。
+  环境覆盖层 sce/config.<profile>.yml (如 config.dev.yml) 同样在打包前隔离,
+  不进 exe —— 它描述的是测试库口径, 只属于开发机。
   仅当切回 email.provider=gmail_api 回退通道时, 才需在 exe 同级 output/ 人工放置:
     dist/output/gmail_client_secret.json
     dist/output/gmail_token.json        <- 首次需 python -m sce.mail.gmail_auth 授权生成
@@ -86,6 +88,14 @@ def _shelter():
             move_file(src, "sce_" + name.lstrip("."))
             print("已隔离: sce/" + name)
 
+    # 2.5) 环境覆盖层 config.<profile>.yml (config.dev.yml 等)
+    #      --add-data sce;sce 会把整个 sce/ 打进 exe, 覆盖层里可能写着测试库地址,
+    #      属于「非生产配置」, 一律不带进 exe。基准 config.yml 不受影响。
+    for name in sorted(os.listdir(SCE_DIR)):
+        if name.startswith("config.") and name.endswith(".yml"):
+            if move_file(os.path.join(SCE_DIR, name), "sce_" + name):
+                print("已隔离: sce/" + name + " (环境覆盖层不进 exe)")
+
     # 3) dist/ 会被整体删除, dist/.env 与 dist/output/ 先搬走
     dist_out = os.path.join(PROJECT_ROOT, "dist", "output")
     if os.path.isdir(dist_out):
@@ -108,7 +118,7 @@ def _shelter():
                     continue
                 os.makedirs(os.path.dirname(src), exist_ok=True)
                 os.rename(dst, src)
-            print("已还原: sce/output/ 与 dist/.env / dist/output/")
+            print("已还原: sce/output/、sce/config.<profile>.yml 与 dist/.env / dist/output/")
         finally:
             try:
                 os.rmdir(shelter)      # 正常情况此时为空目录

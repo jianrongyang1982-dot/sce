@@ -8,6 +8,11 @@
 # 本文件是可提交模板，不含任何真实口令 / 密钥 / token。
 # database.password / email.smtp_password 只写 ${DB_PASSWORD} / ${SMTP_PASSWORD} 占位符，
 # 真实值由本机 .env（开发: 项目根; 打包: exe 同级）或同名系统环境变量注入，均不入库。
+#
+# 环境 profile（2026-11-18）：本文件是**生产基准**。要连测试库时，不要改这里，
+# 而是在同目录新增 config.<profile>.yml（如 config.dev.yml）只写差异键，
+# 由 `--env dev` 或 `SCE_ENV=dev` 触发深合并；不传则只读本文件，行为与旧版一致。
+# 覆盖层只属于开发机，build_exe.py 打包前会把它移出 sce/，不会进 exe。
 # .env / credentials.json / gmail_*.json 由 .gitignore 忽略，绝不提交、绝不打进 exe。
 # 把 email.provider 改回 gmail_api 可切到 OAuth2 回退通道，届时使用
 # email.gmail.client_secret_file / token_file 指向的两个 json 文件。

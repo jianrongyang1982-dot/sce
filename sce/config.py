@@ -19,6 +19,23 @@ sce 统一配置加载器 -- 全项目唯一配置源 sce/config.yml
     绝不提交、绝不打进 exe;
   - .env 查找顺序: app_dir/.env -> app_dir 父目录/.env -> 当前工作目录/.env,
     即开发态读项目根 .env, 打包态读 exe 同级 .env。
+
+环境 profile (dev / prod) -- 2026-11-18 新增
+--------------------------------------------
+config.yml 是**基准配置**, 描述生产环境; 差异用同目录的覆盖层
+``config.<profile>.yml`` 表达, 加载时深合并到基准之上:
+
+    config.yml                     基准 (prod 口径, 可提交)
+    config.dev.yml                 仅写与生产不同的键 (如 database.host)
+    config.<其它名>.yml            同理, 便于临时连某个库排查
+
+profile 由 ``SCE_ENV`` 环境变量决定, 命令行 ``--env dev`` 会在 import
+engine **之前**把它写进环境变量 (engine 在模块级就调用 load_config)。
+不设或设为 prod / production 时不加载任何覆盖层, 行为与旧版完全一致。
+
+合并规则: dict 递归合并, list 与标量整体替换 (不做元素级合并)。
+指定了 profile 但对应覆盖层文件不存在 -> 直接抛 FileNotFoundError,
+**绝不静默回落生产库** (否则 --env dev 会拿生产库当测试库跑)。
 """
 import os
 import re
@@ -38,6 +55,15 @@ _KEY_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # 最近一次 load_config 中未能解析到的 ${ENV_VAR} 名
 UNRESOLVED: Set[str] = set()
+
+# ---- 环境 profile -----------------------------------------------------------
+# 默认 prod: 不设 SCE_ENV 时行为与旧版完全一致 (只读 config.yml, 无覆盖层)。
+DEFAULT_PROFILE = "prod"
+# 这些值视为「生产 / 不覆盖」, 不加载 config.<name>.yml
+_NO_OVERRIDE_PROFILES = {"", "prod", "production"}
+# 最近一次 load_config 的 profile 快照 (仅诊断用, 不含任何口令)
+_PROFILE_INFO: dict = {"profile": DEFAULT_PROFILE, "base": "", "override": "",
+                       "same_db": False, "loaded": []}
 
 _DOTENV_LOADED = False
 _DOTENV_FILES: List[str] = []
@@ -137,6 +163,58 @@ def default_config_path() -> str:
     return str(_paths.app_dir(__file__) / "config.yml")
 
 
+def current_profile() -> str:
+    """当前环境标识 (SCE_ENV 环境变量, 小写; 未设则为 prod)。
+
+    只认环境变量而不读命令行: ``sce/engine.py`` 在**模块级**就调用
+    load_config(), 命令行参数那时还没解析。``sce/run.py`` 会在 import
+    engine 之前先把 ``--env`` 写进 ``SCE_ENV``。
+    """
+    raw = (os.environ.get("SCE_ENV") or "").strip().lower()
+    return raw or DEFAULT_PROFILE
+
+
+def profile_config_path(profile: Optional[str] = None,
+                        base_dir: Optional[str] = None) -> Optional[str]:
+    """返回 profile 覆盖层路径; prod/空 返回 None (表示不加载覆盖层)。
+
+    覆盖层固定命名为 ``config.<profile>.yml``, 与基准 config.yml 同目录,
+    便于「一个目录 = 一套部署」。
+    """
+    name = (profile or current_profile()).strip().lower()
+    if name in _NO_OVERRIDE_PROFILES:
+        return None
+    base = base_dir or os.path.dirname(default_config_path())
+    return os.path.join(base, f"config.{name}.yml")
+
+
+def profile_info() -> dict:
+    """最近一次 load_config 的 profile 快照 (供启动横幅 / 体检展示)。
+
+    返回键: profile 环境名, base 基准配置路径, override 覆盖层路径(可为空),
+    same_db 覆盖层是否与基准连同一个库 (true 说明 dev 仍指向生产, 需告警),
+    loaded 实际加载过的文件列表。
+    """
+    return dict(_PROFILE_INFO)
+
+
+def _deep_merge(base, override):
+    """深合并: dict 递归, list 与标量整体替换 (不做元素级合并)。
+
+    list 整体替换是刻意的: ``email.to`` / ``sheets`` 这类列表若做元素级合并,
+    覆盖层删不掉基准里的条目, 会出现「dev 想只发给自己却仍然发给 12 个人」。
+    """
+    if not isinstance(base, dict) or not isinstance(override, dict):
+        return override
+    out = dict(base)
+    for key, val in override.items():
+        if key in out and isinstance(out[key], dict) and isinstance(val, dict):
+            out[key] = _deep_merge(out[key], val)
+        else:
+            out[key] = val
+    return out
+
+
 def unresolved_vars() -> Set[str]:
     """返回最近一次 load_config 中未能解析到的 ${ENV_VAR} 名集合。"""
     return set(UNRESOLVED)
@@ -172,7 +250,8 @@ def _abs(path: str, base_dir: str) -> str:
 
 def load_config(config_path: Optional[str] = None,
                 base_dir: Optional[str] = None,
-                resolve_paths: bool = True) -> dict:
+                resolve_paths: bool = True,
+                profile: Optional[str] = None) -> dict:
     """
     加载统一配置。
 
@@ -185,11 +264,13 @@ def load_config(config_path: Optional[str] = None,
         resolve_paths : 是否把 report/weekly.output_dir 与 logging.file
                         解析为绝对路径，基准统一为 sce.paths.artifacts_dir()
                         (仅报表侧需要)。
+        profile       : 环境标识 (dev / 任意名); None 时取 current_profile()
+                        (即 SCE_ENV 环境变量)。prod/空 不加载覆盖层。
 
     Returns:
         配置 dict (口令为 .env / 环境变量注入后的真实值; 未解析的占位符原样保留)。
     """
-    global UNRESOLVED
+    global UNRESOLVED, _PROFILE_INFO
     UNRESOLVED = set()
     _load_dotenv()
 
@@ -215,6 +296,34 @@ def load_config(config_path: Optional[str] = None,
 
     with open(path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
+
+    # ---- 环境覆盖层: config.<profile>.yml 深合并到基准 config.yml 之上 ----
+    prof = (profile or current_profile()).strip().lower() or DEFAULT_PROFILE
+    ov_path = profile_config_path(prof, os.path.dirname(os.path.abspath(path)))
+    same_db = False
+    if ov_path:
+        if not os.path.isfile(ov_path):
+            # 绝不静默回落: --env dev 找不到覆盖层时若继续用基准配置,
+            # 就是把生产库当测试库跑, 且没有任何提示。
+            raise FileNotFoundError(
+                f"环境 profile '{prof}' 的覆盖配置不存在: {ov_path}\n"
+                f"  可选: 新建该文件 (只写与 {os.path.basename(path)} 不同的键), "
+                f"或改用 --env prod 连生产库。"
+            )
+        with open(ov_path, "r", encoding="utf-8") as f:
+            override = yaml.safe_load(f) or {}
+        if not isinstance(override, dict):
+            raise ValueError(f"覆盖配置格式错误 (顶层必须是 mapping): {ov_path}")
+        base_host = str((cfg.get("database") or {}).get("host") or "").strip()
+        cfg = _deep_merge(cfg, override)
+        new_host = str((cfg.get("database") or {}).get("host") or "").strip()
+        # 覆盖层没改库地址 = 仍是生产库。启动横幅会显性告警, 避免「以为在测试」。
+        same_db = bool(base_host) and base_host == new_host
+        _PROFILE_INFO = {"profile": prof, "base": path, "override": ov_path,
+                         "same_db": same_db, "loaded": [path, ov_path]}
+    else:
+        _PROFILE_INFO = {"profile": prof, "base": path, "override": "",
+                         "same_db": False, "loaded": [path]}
 
     # 凭据注入: .env 已在上面加载, 这里把 config.yml 的 ${...} 换成真实值。
     cfg = _resolve_env(cfg) or {}
