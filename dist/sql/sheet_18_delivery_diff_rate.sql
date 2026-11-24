@@ -86,12 +86,12 @@ FROM (
                 T2.barcode,
                 T2.qty AS orderqty
             FROM umuntread T1
-            INNER JOIN umuntreaditem T2
-                ON T1.entid = T2.entid
-                AND T1.shopid = T2.shopid
-                AND T1.sheetid = T2.sheetid
-                AND T1.sheettype = '9112004'
+            INNER JOIN umuntreaditem T2                 ON T1.entid = T2.entid   AND T1.sheetid = T2.sheetid
+            inner join iscemdmdb.bmgoodsowner t3 on t2.ownerid=t3.ownerid and t2.gdid=t3.gdid
+            left join iscemdmdb.bmclassowner t5 on t3.ownerid=t5.ownerid and   substr(t3.groupno,1,3)=t5.ownercateid
+            WHERE  T1.sheettype = '9112004'
                 AND T1.flag <> 99
+               AND   T5.ownercateid NOT IN ('201', '202', '103', '118', '120', '507')
             UNION ALL
             SELECT
                 REPLACE(T1.note, '差异单', '') AS Delivery_No,
@@ -108,17 +108,18 @@ FROM (
                 T2.GDID,
                 T2.GDNAME,
                 T2.skuunit,
-                barcode,
+                T2.barcode,
                 T2.orderqty AS orderqty
             FROM omexp T1
-            INNER JOIN omexpitem T2
-                ON T1.entid = T2.entid
-                AND T1.shopid = T2.shopid
-                AND T1.sheetid = T2.sheetid
-                AND T1.sheettype = '9123005'
+            INNER JOIN omexpitem T2      ON T1.entid = T2.entid    AND T1.sheetid = T2.sheetid
+            inner join iscemdmdb.bmgoodsowner t3 on t2.ownerid=t3.ownerid and t2.gdid=t3.gdid
+            left join iscemdmdb.bmclassowner t5 on t3.ownerid=t5.ownerid and   substr(t3.groupno,1,3)=t5.ownercateid
+            WHERE  T1.sheettype = '9123005'   AND   T5.ownercateid NOT IN ('201', '202', '103', '118', '120', '507')
+
         ) T1
         WHERE 1 = 1
-          AND T1.gdid NOT IN ('797733')
+
+
         GROUP BY T1.CUSTID, T1.ownerid, T1.GDID, T1.Ration_Dif
     ) T2
         ON T1.sheetid = T2.Delivery_No

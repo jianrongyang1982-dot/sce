@@ -92,7 +92,9 @@ def _shelter():
     #      --add-data sce;sce 会把整个 sce/ 打进 exe, 覆盖层里可能写着测试库地址,
     #      属于「非生产配置」, 一律不带进 exe。基准 config.yml 不受影响。
     for name in sorted(os.listdir(SCE_DIR)):
-        if name.startswith("config.") and name.endswith(".yml"):
+        # 注意: "config.yml".startswith("config.") 也是 True —— 基准配置必须排除,
+        # 否则 PyInstaller 的 --add-data 与后面的 shutil.copy2 都会找不到它。
+        if name != "config.yml" and name.startswith("config.") and name.endswith(".yml"):
             if move_file(os.path.join(SCE_DIR, name), "sce_" + name):
                 print("已隔离: sce/" + name + " (环境覆盖层不进 exe)")
 
@@ -132,6 +134,15 @@ def _build():
     print("=" * 60)
     print("DBSyncMiddleware PyInstaller 打包脚本")
     print("=" * 60)
+
+    # 0. 预检: 必须在清理 dist/ 之前确认基准配置还在原位,
+    #    否则隔离逻辑一旦误搬 config.yml, 就会出现 PyInstaller 找不到数据文件、
+    #    且 dist/ 已被清空、无法复制配置的连锁失败。
+    for path in (os.path.join(SCE_DIR, "config.yml"),
+                 os.path.join(SCE_DIR, "services")):
+        if not os.path.exists(path):
+            raise FileNotFoundError(
+                f"打包必需文件缺失: {path}（检查 _shelter() 是否误隔离了基准配置）")
 
     # 1. 检查 PyInstaller
     try:

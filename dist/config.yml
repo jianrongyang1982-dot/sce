@@ -285,18 +285,19 @@ sheets:
     # 数据源: invcellqty + cmcell + bmgoodsdc + bmgoodsowner + bmbrand
     # 说明: 实时库存快照，按品牌统计各库龄段 SKU 数量
     # 库龄段: 0-30天 / 31-90天 / 91-180天 / >180天
-    # 版式: 上半部分 —— 品牌编码/品牌名称 + 四档 SKU 数 + 合计 + 四档库存金额 + 合计金额 + 各档占比% + 呆滞率%
+    # 版式: 品牌编码/品牌名称 + 四档 SKU 数 + 合计 + 四档库存金额 + 合计金额 + 各档占比% + 呆滞率%
     #       （按用户要求已去掉原「商品品项 Sku_Count」列；该值恒等于四档之和=合计）
     #       表头为两级合并：档位跨「SKU数 / 金额 Amt」两个子列
-    #       下半部分 —— 31 天以上商品明细（@query:slow_moving_detail），按 31-90 / 91-180 / >180
-    #       三档分段，每段深蓝标题条 + 单表头 + 连续数据行；0-30 天不列出
+    # 注意: 本页只做品牌汇总。31 天以上商品明细已拆到页 11「呆滞库存明细 Slow-moving Detail」，
+    #       明细页与页 10 共用本 SQL 的 @query:slow_moving_detail，因此不单独配 sheets 条目
+    #       （页 11 不执行 SQL，只复用 slow_moving 的取数结果）。
     # 指标: Aging_30_Bucket, Aging_90_Bucket, Aging_180_Bucket, More_Than_Aging_Bucket
     #       Inv_amt_30d, Inv_amt_90d, Inv_amt_180d, Inv_amt_Other（金额 = 库存数量 × adviceprice）
     # 注意: 统计的是 SKU 数量，非库存数量；deptid 过滤 '000000'
     #       v_goods 每 GDID 两行，SQL 已先按 GDID 聚合再 LEFT JOIN，避免数量/金额翻倍；
     #       Hooga(1999) 商品不在 v_goods 中，金额为 0（页面显示 -，不计入合计）
 
-  - name: "11 配送差异 Delivery Discrepancy"
+  - name: "12 配送差异 Delivery Discrepancy"
     sql_file: "sheet_12_delivery_variance.sql"
     type: brand_period_4col
     table: "dwd_discrepancy"
@@ -312,7 +313,7 @@ sheets:
       - line_cnt
       - qty
 
-  - name: "12 配送差异率 Delivery Discrepancy Rate"
+  - name: "13 配送差异率 Delivery Discrepancy Rate"
     sql_file: "sheet_18_delivery_diff_rate.sql"
     type: delivery_diff_rate
     table: "omdeliver/umuntread/omexp"
@@ -326,7 +327,7 @@ sheets:
     # 范围: 全历史（源系统最早单据 2025-09 起），不做滚动窗口截断
     # 指标: QTY_RATE, sku_rate（另返回 Diff_Qty / Del_Qty / Dif_Rows / All_Rows 供合计重算）
 
-  - name: "13 配送满足率 Fill Rate"
+  - name: "14 配送满足率 Fill Rate"
     sql_file: "sheet_13_fill_rate.sql"
     type: fill_rate
     table: "dwd_outbound"
@@ -338,7 +339,7 @@ sheets:
     #       delivery_line_fill_rate(配送行数满足率 = 满足行数 ÷ 订单行数)
     # 维度: Store_ID × Brand_ID × Month
 
-  - name: "14 配送满足率分析 Fill Rate Analysis"
+  - name: "15 配送满足率分析 Fill Rate Analysis"
     sql_file: "sheet_14_fill_rate_analysis.sql"
     type: fill_rate_analysis
     table: "dwd_outbound"
@@ -347,7 +348,7 @@ sheets:
     #       基础SQL与 Sheet 13 同源，程序端做透视处理
     #       行: 门店·品牌, 列: 月份, 值: 配送行数满足率%（行口径）
 
-  - name: "15 品牌配送满足率分析 Brand Fill Rate Analysis"
+  - name: "16 品牌配送满足率分析 Brand Fill Rate Analysis"
     sql_file: "sheet_17_brand_fill_rate.sql"
     type: brand_fill_rate
     table: "dwd_outbound"
@@ -357,23 +358,44 @@ sheets:
     #       ② 全品牌同一张折线图（X=月份，Y=配送行数满足率%）
     # 指标: order_line_count, delivered_line_count, delivery_line_fill_rate
 
-  - name: "16 每周作业监控 Weekly Operations"
+  - name: "17 每周作业监控 Weekly Operations"
     sql_file: "sheet_15_weekly_ops.sql"
     type: weekly_ops
-    table: "imimportsum/imchecksum/iminstock/omexpsum/omdeliver"
+    table: "imimportsum/imchecksum/iminstock/omexpsum/omdeliver/umuntread/omexp/dwd_discrepancy/imimport"
     # 说明: 数据范围 = 周报区间（{{WEEKLY_START}} ~ {{WEEKLY_END}}）
     #       周日执行 -> 本周一 ~ 本周日；其它日子 -> 上一个完整周
     #       行 = 周一~周日 + Total，列 = 入库收货 / 入库上架 / 拣货(行·件) / 出库 / 考勤
-    #       一个 SQL 文件内含 4 个 @query：
-    #         receiving_daily  入库收货（按收货日）
-    #         putaway_daily    入库上架（按上架作业日 operatedate）
-    #         picking_daily    拣货行数/件数（按单据日）
-    #         outbound_daily   出库箱数/门店数（按单据日）
+    #       一个 SQL 文件内含 15 个 @query：
+    #         receiving_daily / putaway_daily / picking_daily / outbound_daily
+    #                          —— 按「货主 × 日」的逐日明细，服务各货主页（行=周一~周日）
+    #         inbound_weekly / putaway_weekly / outbound_weekly / delivery_weekly
+    #                          —— 按「货主」汇总一周，只服务周报邮件正文的汇总小表
+    #         brand_receiving_weekly / brand_putaway_weekly
+    #                          —— 按「品牌」汇总一周的入库收货 / 入库上架
+    #         brand_outbound_weekly / brand_returns_weekly
+    #                          —— 按「品牌」汇总一周的出库（零售/批发/领用）与退货（门店/批发/部门）
+    #         brand_fill_rate_weekly / brand_discrepancy_weekly
+    #                          —— 按「品牌」汇总一周的订单/分配/配送数量（满足率分母与分子）
+    #                             与差异明细行数（页面再 ÷7 得日均）
+    #         brand_container_weekly
+    #                          —— 按「品牌 × 箱号」一箱一行，带收货完成标记
+    #                             （页面拼「已完成 / 总数」，完成的箱号标红）
+    #       后 7 个 brand_* 服务周报工作簿第 1 页「周汇总总览 Overview」
     #       考勤三列（Head Count / Working Hours / OT Hours）无 WMS 数据源，程序端留空
+    #       独立周报工作簿的页序（共 6 页，2026-11-18 扩充）：
+    #         1 周汇总总览 Overview（本页 SQL，按品牌）
+    #         2 库存 Inventory              ┐
+    #         3 呆滞库存 Slow-moving        │ 复用日报的页生成器与同源 SQL
+    #         4 配送差异率 Delivery Discrepancy │ （页名去掉 9/10/13/16 前缀）
+    #         5 品牌配送满足率分析 Brand Fill Rate ┘
+    #         6 每周作业监控 Weekly Ops（本页 SQL，全部货主合并在一页）
 
 # ---------- 周报配置（独立文件 + 独立邮件）----------
-# 周报是**单独的一个 Excel**（工作簿里只有「每周作业监控」一页）和**单独一封邮件**，
-# 与日报完全解耦：各自跑各自的 SQL、各自的文件名、各自的主题、各自的收件人。
+# 周报是**单独的一个 Excel**（6 页：周汇总总览 + 库存 + 呆滞库存 + 配送差异率
+# + 品牌配送满足率分析 + 每周作业监控）和**单独一封邮件**，与日报完全解耦：
+# 各自跑各自的 SQL、各自的文件名、各自的主题、各自的收件人。
+# 其中 4 个分析页复用日报的 sheet 配置（sheets[9/10/13/16]），由 main.py 的
+# _WEEKLY_EXTRA_SHEETS 指定，改日报那 4 页的 SQL 会同步影响周报。
 weekly:
   # [已废弃] enabled / cron 不再被读取（APScheduler 时期遗留字段）。
   # 周报是否参与定时调度、几点执行，全部由 sce/run.py::SCHEDULE_CONFIG 决定
@@ -402,7 +424,7 @@ weekly:
   # 日报工作簿里是否还保留一份「每周作业监控」页
   #   false = 日报文件里不带（当前设置），周报只出现在独立的周报文件里
   #   true  = 日报文件里也带这一页（旧行为，一份文件看全）
-  # 注意：false 时日报连这条 SQL 都不执行，日报工作簿固定 16 页（含周报页则 17 页）。
+  # 注意：false 时日报连这条 SQL 都不执行，日报工作簿固定 18 页（含周报页则 19 页）。
   include_in_daily: false
 
 # ---------- 调度配置 ----------

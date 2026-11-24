@@ -19,12 +19,13 @@
 
 两个报表子系统并存、互不改动工作簿：
 
-- `sce/order_inventory/` — 日报（当前 16 页）+ 独立周报（15 个 SQL）
+- `sce/order_inventory/` — 日报（当前 18 页）+ 独立周报（1 个 SQL 文件 / 10 个 @query）
 - `sce/wh_operation/` — 6 页明细日报 + 8 页效率报表（14 个 SQL，两封独立邮件 / 两个独立附件）
 
-> **命名说明**：`order_inventory` 在项目里习称「17 页日报」，因为 `config.yml::sheets` 配了 17 项；  
-> 但当前 `weekly.include_in_daily: false`，周报页不进日报工作簿，`generate_full_report()` 实际生成  
-> **16 页**（使用说明 + 汇总总览 + 14 个明细页）。把该项改回 `true` 会多出周报页（→ 17 页）。
+> **命名说明**：`order_inventory` 在项目里习称「17 页日报」，因为 `config.yml::sheets` 配了 17 项；
+> 但当前 `weekly.include_in_daily: false`，周报页不进日报工作簿；而「11 呆滞库存明细」页与
+> 「10 呆滞库存」共用同一 SQL、不单独占 `sheets` 条目。因此 `generate_full_report()` 实际生成
+> **18 页**（使用说明 + 汇总总览 + 16 个明细页）。把该项改回 `true` 会多出周报页（→ 19 页）。
 
 全项目共用 **一份配置** `sce/config.yml`、**一个日志模块** `sce/logging_setup.py`（输出 `report.log` 与 `sql_error.log` 两个文件）、**一个产物目录** `sce/output/`。
 
@@ -93,7 +94,7 @@ D:\WestlakeGroup\code\Project\
 │   ├── sql_jobs.py             # 纯 SQL 作业执行器（services/dbsync/*.sql）
 │   ├── services\               # 13 个同步服务模块（在 dbsync\ 下，另有 __init__.py）
 │   │   └── dbsync\             # 同步服务 .py + 每日 SQL 作业脚本（dwd_category_fill.sql）
-│   ├── order_inventory\        # 日报（当前 17 页）/ 周报（sql\ 17 个）
+│   ├── order_inventory\        # 日报（当前 18 页）/ 周报（sql\ 17 个）
 │   ├── wh_operation\           # 6+8 页明细 / 效率（sql\ 14 个）
 │   └── output\                 # ★ 唯一产物目录（日志 + 全部 xlsx）
 └── dist\                       # 打包产物（当前为旧构建，见第 11 节）
@@ -128,7 +129,7 @@ D:\WestlakeGroup\code\Project\
 
 | 邮件 | To | Cc |
 | --- | --- | --- |
-| 16 页日报 | `email.to` | `email.cc` |
+| 18 页日报 | `email.to` | `email.cc` |
 | 周报 | `weekly.to` → 空则 `email.to` | `weekly.cc` → 空则 `email.cc` |
 | WMS 明细日报 | `wms_daily.mail.to` → 空则 `email.to` | `wms_daily.mail.cc` → 空则 `email.cc` |
 | WMS 效率报表 | `wms_daily.efficiency.mail.to` → 空则 `email.to` | 同左，回退 `email.cc` |
@@ -166,6 +167,12 @@ set SCE_ENV=dev && python main.py                    # Windows 常驻调度
 export SCE_ENV=dev && python main.py                 # bash / Git Bash
 python main.py --list                                # 不传 = prod，行为与旧版完全一致
 ```
+
+三种触发方式优先级：`--env` > 系统环境变量 `SCE_ENV` > 项目根 `.env` 里的 `SCE_ENV`。
+
+**本机默认 dev 的推荐做法**：在项目根 `.env` 追加一行 `SCE_ENV=dev`，之后所有 `python main.py`（含 PyCharm 绿色三角、两个独立入口）都按 dev 跑，不用每次加参数。原因是 `load_config()` 先 `_load_dotenv()` 注入环境变量、再读 `current_profile()`。要临时回生产加 `--env prod` 即可。
+
+⚠️ 该写法对**整台机器**生效。同一台机器既跑测试又跑生产时，别写进 `.env`，改用 PyCharm 运行配置的环境变量或 `--env` 参数区分。
 
 四条硬规则：
 
@@ -416,7 +423,7 @@ main.exe                 # 常驻调度
 | `python main.py --all`                                                         | 执行所有 enabled 同步服务    |  是  |  否  |
 | `python main.py --sql-job dwd_category_fill`                                   | 手动执行 SQL 作业（提交）      |  是  |  否  |
 | `python main.py --sql-job dwd_category_fill --dry-run`                         | SQL 作业试跑后回滚，只看影响行数   |  是  |  否  |
-| `python main.py --report daily`                                                | 手动生成日报（16 页）         |  是  |  是  |
+| `python main.py --report daily`                                                | 手动生成日报（18 页）         |  是  |  是  |
 | `python main.py --report weekly`                                               | 手动生成独立周报             |  是  |  是  |
 | `python main.py --report wms_daily`                                            | 手动生成 6 页明细           |  是  |  是  |
 | `python main.py --report wms_efficiency`                                       | 手动生成 8 页效率报表         |  是  |  是  |
@@ -441,8 +448,8 @@ main.exe                 # 常驻调度
 | ------------------------------------ | ---------------------- | -------------------------------------------------------------------- |
 | `report.log`                         | `sce/logging_setup.py` | 主日志：INFO/WARNING 运行记录 + 效率报表成功 SQL 审计，所有模块共用同一 `RotatingFileHandler` |
 | `sql_error.log`                      | `sce/logging_setup.py` | SQL 执行失败专用日志：完整 SQL + 真实报错，独立 handler / 独立轮转，`propagate=False`       |
-| `Logistics_Orders_Inventory_Report_*.xlsx`  | `order_inventory`      | 日报（当前 16 页，见第 1 节命名说明）                                               |
-| `Weekly_WH_Ops_Report_*.xlsx` | `order_inventory`      | 独立周报（按货主分页，1~N 页）                                                    |
+| `Logistics_Orders_Inventory_Report_*.xlsx`  | `order_inventory`      | 日报（当前 18 页，见第 1 节命名说明）                                               |
+| `Weekly_WH_Ops_Report_*.xlsx` | `order_inventory`      | 独立周报（固定 6 页：周汇总总览 + 库存 + 呆滞库存 + 配送差异率 + 品牌配送满足率 + 每周作业监控） |
 | `Daily_WH_Ops_Report-*.xlsx`                      | `wh_operation`         | 6 页明细日报                                                              |
 | `WH_Efficiency_Report-*.xlsx`      | `wh_operation`         | 8 页效率报表                                                              |
 
@@ -486,8 +493,8 @@ main.exe                 # 常驻调度
 | 2.2 Wholesale — today | 同上（客户数） | 页「4 批发客户发货 Wholesale」今日维度 |
 | 2.3 Requisition — today | 同上（部门数） | 页「5 领用部门 Requisition」今日维度 |
 | 2.4 By Brand Summary | 按品牌：零售/批发/领用、出库合计、退货合计、净出库、退货率 | 页「汇总总览 Overview」第 38~48 行（⑥ 按品牌汇总，本月 MTD） |
-| 3. Delivery Fulfillment Rate | 品牌 × 月份，配送行数满足率 + 年度重算列 | 页「15 品牌配送满足率分析 Brand Fill Rate」 |
-| 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「11 配送差异 Delivery Discrepancy」⑦ 差异行数块；页「12 配送差异率 Delivery Diff Rate」为**品牌为行 × 月份为列（近 12 个月）**的两块千分比（数量差异率 / SKU 差异率），非行数 |
+| 3. Delivery Fulfillment Rate | 品牌 × 月份，配送行数满足率 + 年度重算列 | 页「16 品牌配送满足率分析 Brand Fill Rate」 |
+| 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「12 配送差异 Delivery Discrepancy」⑦ 差异行数块；页「13 配送差异率 Delivery Discrepancy」为**品牌为行 × 月份为列（近 12 个月）**的两块千分比（数量差异率 / SKU 差异率），非行数。页签名受 31 字符上限限制，英文省去末尾 `Rate`（中文「差异率」已表达），页内 A1 标题仍为完整 `Delivery Discrepancy Rate` |
 | 5. Inventory Management | 5.1 数量/金额/SKU 数（仅 `000000` Normal 存货地，SKU = 该存货地内 `COUNT(DISTINCT gdid)`）；5.2 **单表 12 列**：四档库龄各分 `SKU` / `Amt` 两个子列 + 四档合计 + 呆滞率（金额 = 库存数量 × `v_goods.adviceprice`，无建议零售价的品牌金额显示 `-` 且不计入合计） | 页「9 库存 Inventory」/ 页「10 呆滞库存 Slow-moving」（金额取 `Inv_amt_30d/90d/180d/Other`，与页内 D/F/H/J/L 金额列同源） |
 
 2.1~2.3 只列**当日确有出库单据**的品牌（`brand_period` 的 `today` 行天然如此），当日无单据时输出一行 `No shipment recorded today`；2.4 与 5.x 保留全品牌行（含 0 行），与附件页签逐行对齐。5.1 的 SKU 数**不是**页「9 库存」C 列的品牌级去重值（那列跨全部存货地），而是 `000000` 存货地内的 SKU 品项数，与该页 `000000` 块的「SKU数」子列一致。
@@ -502,14 +509,14 @@ main.exe                 # 常驻调度
 
 | 位置 | 版式 |
 | --- | --- |
-| 「使用说明 Guide」 | **5 列**：序号 No. / 主题 Topic（中文）/ Topic (English) / 说明 Description（中文）/ Description (English)。行 2 为表头，行 3 起为 23 条说明（序号连续），末尾空一行后为「口径参数 Inputs」块（A:B 合并放标签、C 列黄色数值格、D:E 合并放说明）。说明顺序：数据维度 → 时间口径 → ①~⑮ 各页 → 口径天数 → 日均指标 → 退货汇总 → 发货箱数 → 配色 → 更新 |
-| 9 个有中文副标题的页 | 行 1 大标题、行 2 中文副标题、**行 3 英文副标题**（同底色、左对齐），其后表头与数据整体下移 1 行。涉及：① 集装箱跟踪、② 收货、③ 零售发货、④ 批发客户发货、⑤ 领用部门、⑥⑦⑧ 退货、⑪ 配送差异 |
+| 「使用说明 Guide」 | **5 列**：序号 No. / 主题 Topic（中文）/ Topic (English) / 说明 Description（中文）/ Description (English)。行 2 为表头，行 3 起为 24 条说明（序号连续），末尾空一行后为「口径参数 Inputs」块（A:B 合并放标签、C 列黄色数值格、D:E 合并放说明）。说明顺序：数据维度 → 时间口径 → ①~⑯ 各页 → 口径天数 → 日均指标 → 退货汇总 → 发货箱数 → 配色 → 更新 |
+| 9 个有中文副标题的页 | 行 1 大标题、行 2 中文副标题、**行 3 英文副标题**（同底色、左对齐），其后表头与数据整体下移 1 行。涉及：① 集装箱跟踪、② 收货、③ 零售发货、④ 批发客户发货、⑤ 领用部门、⑥⑦⑧ 退货、⑫ 配送差异 |
 
 实现要点：
 
 - `report_generator.py::add_brand_period_sheet()` 新增 `subtitle_en` 参数；为空时**不插行**，版式与旧版逐行一致（向后兼容）。
 - 行号由 `shift = 1 if has_en else 0` 统一推导，`data_start_row = 5 + ro + shift`，`freeze_panes = f"B{data_start_row}"`；合计行 `=SUM(B{data_start_row}:B{last_data_row})` 与「汇总总览」的跨表引用均自动跟随，无需手工改。
-- ① 集装箱跟踪页：`row = 4` 起渲染明细、冻结 `C4`；⑪ 配送差异页：整页英文说明在行 3，三套自 `row_offset = 3` 起纵向排列，冻结 `B4`。
+- ① 集装箱跟踪页：`row = 4` 起渲染明细、冻结 `C4`；⑫ 配送差异页：整页英文说明在行 3，三套自 `row_offset = 3` 起纵向排列，冻结 `B4`。
 - 改副标题文案只改各 `add_*_sheet()` 的 `subtitle` / `subtitle_en` 字符串，不涉及取数逻辑。
 
 ### 8.6 明细日报 6 页与邮件正文（`Daily_WH_Ops_Report`）
@@ -525,7 +532,7 @@ main.exe                 # 常驻调度
 | 5 | PO No Pick Loc | `po_no_picking_location.sql` | 有订单但无拣货位 |
 | 6 | Item Not In Pick Loc | `inv_item_not_in_pick_loc.sql` | 库存商品不在拣货位 |
 
-主题：`[Daily WH Operations Report] {date}`（`wms_daily.mail.subject`）。**必须显式配置**：留空会回退到顶层 `email.subject_template`，与 16 页日报撞名（2026-11-12 前即为此状态）。
+主题：`[Daily WH Operations Report] {date}`（`wms_daily.mail.subject`）。**必须显式配置**：留空会回退到顶层 `email.subject_template`，与 18 页日报撞名（2026-11-12 前即为此状态）。
 
 正文由 `sce/wh_operation/mail/daily_body.py::build_daily_mail_body()` 生成，**英文三节，每节一张按仓库（Owner_ID）汇总表 + 一张明细表**：
 
@@ -595,7 +602,71 @@ main.exe                 # 常驻调度
 
 ### 8.9 周报邮件（`Weekly_WH_Ops_Report`）
 
-附件 `Weekly_WH_Ops_Report_YYYYMMDD.xlsx`（按货主/仓库各一页，行 = 周一~周日 + Total）随一封**英文周报邮件**发出：
+附件 `Weekly_WH_Ops_Report_YYYYMMDD.xlsx`（**6 页**，见下方页序表；页 6 = 每周作业监控，全部货主合并在一页，行 = 周一~周日 + Total，按货主分区条分段）随一封**英文周报邮件**发出：
+
+**工作簿页序**
+
+| 页 | 名称 | 维度 | 说明 |
+| --- | --- | --- | --- |
+| 1 | `周汇总总览 Overview` | 品牌 × 周 | 入库收货 / 入库上架 / 出库 / 退货 / 差异与满足率，见下方结构表 |
+| 2 | `库存 Inventory` | 品牌 × 存货地 | 复用日报「9 库存」生成器与 `sheet_10_inventory.sql`，**当前时点快照**，不含周区间 |
+| 3 | `呆滞库存 Slow-moving` | 品牌 × 动销分档 | 复用日报「10 呆滞库存」生成器与 `sheet_11_slow_moving.sql` |
+| 4 | `配送差异率 Delivery Discrepancy` | 品牌 × 近 12 月 | 复用日报「13 配送差异率」生成器与 `sheet_18_delivery_diff_rate.sql`，千分比 |
+| 5 | `品牌配送满足率分析 Brand Fill Rate` | 品牌 × 近 12 月 | 复用日报「16 品牌配送满足率」生成器与 `sheet_17_brand_fill_rate.sql`，行口径 + 折线图 |
+| 6 | `每周作业监控 Weekly Ops` | 货主 × 日 | **全部货主合并在一页**：深蓝分区条 = 一个货主，其下为该货主 周一~周日 + Total；表头只出现一次，冻结 `C5` |
+
+> **页 2~5 的取数（2026-11-18 新增）**：由 `sce/order_inventory/main.py::_WEEKLY_EXTRA_SHEETS` 指定，
+> 直接复用日报 `config.sheets` 里同名 4 页的配置与 SQL，因此**改日报那 4 页的 SQL 会同步影响周报**。
+> 页名由 `generate_weekly_report()` 传入 `name=` 覆盖，去掉日报的「9 / 10 / 13 / 16」页号前缀
+> 与 A1 标题里的 ⑬ / ⑯ 圈号（周报里它们是第 4、5 页，沿用日报编号会误导）。
+> 这 4 页的时间窗各自独立（库存 = 当前时点，差异率 / 满足率 = 近 12 个自然月），不吃 `{{WEEKLY_START}}~{{WEEKLY_END}}`；
+> 任一页取数失败只跳过该页（页面出「暂无数据」占位），不会中断整份周报。
+
+**页 1 结构**（2026-11-18 第五版：按 Inbound / Outbound **上下分块**，两块各 12 列 A~L；取数 7 个 `brand_*` 查询）
+
+**块 1「一、入库 Inbound」**
+
+| 列 | 内容 | 取数 |
+| --- | --- | --- |
+| A / B | 品牌编码 / 品牌名称 | `bmgoodsowner`（按 ownerid + gdid）→ `bmbrand` |
+| C / D | **集装箱数 / 集装箱号** | 验收单 `imchecksum`+`imchecksumitem`+`imimport`，按首次验收日 `DATE(MIN(editdate))` 落周、排除 `flag=99`；只数标准箱号 `REGEXP '^[A-Z]{4}[0-9]+$'`。**C = 已完成箱数 / 总箱数**（完成 = `imimport.flag=100`）；**D 中收货完成的箱号标红**（未完成保持黑色） |
+| E~H | Inbound Receiving：Inbound (Pcs) / Actual received (Pcs) / Difference / Receiving rate | `SUM(orderqty)` / `SUM(checkqty)`，按收货日 `imchecksum.sheetdate` |
+| I~L | Inbound Putaway：Inbound Received (Pcs) / Putaway (Pcs) / Difference / putaway rate | I 复用 E 段实收；Putaway = `SUM(realqty, flag=13)`，按上架作业日 `operatedate` |
+
+**块 2「二、出库 Outbound」**
+
+| 列 | 内容 | 取数 |
+| --- | --- | --- |
+| A / B | 品牌编码 / 品牌名称 | 同上 |
+| C~F | 零售 / 批发 / 领用 / **出库合计** | `omdeliver`（排除 9123005）：9123000 零售（含 9123008 配送单）、9123002 批发、9123003 领用，数量 `SUM(articleqty)` |
+| G~I | 退货合计 / **净出库** / 退货率 | `umuntread`（flag≠99）：9112000 门店、9112001 批发、9112003 部门；数量 `SUM(qty)` |
+| J~L | 日均差异行数 / **分配满足率%** / **配送满足率%** | `dwd_discrepancy` 的差异明细行数 ÷ 7；`omexp`+`omexpitem`：分配 `SUM(locateqty)` ÷ 订单 `SUM(orderqty)`、配送 `SUM(realqty)` ÷ 订单 |
+
+每块：深蓝分区条 → 两行表头（分组行 + 列名行，品牌列纵向合并）→ 品牌数据行 → `合计 Total` 行；块间空 1 行，注脚 9 条统一放最下方。冻结 `C5`。
+D 列（集装箱号）宽 30、左对齐自动换行，行高按清单长度撑开（最多 6 行），长清单不会被裁掉；红黑配色用富文本 run 实现（`CellRichText` + `InlineFont`），不支持富文本的阅读器退化为整格红/黑。
+
+页面派生：出库合计 = 零售 + 批发 + 领用；退货合计 = 三种退货之和；净出库 = 出库合计 − 退货合计；退货率 = 退货合计 ÷ 出库合计（`0.000%`，模板显示 1.720% 这类三位小数）；
+日均差异行数 = 本周差异明细行数 ÷ 7（`0.00`）；两个满足率为 `0.00%`，订单数量为 0 时显示浅灰 `-`（无分母，不写 0%）。
+
+> **2026-11-09~11-15 实测对账**：零售 490,316 = 9123000 的 490,204 + 9123008 的 112；批发 12,889 = 全库 9123002；
+> 领用 7,594 = 9123003；退货 7,991 = 9112000 的 7,973 + 9112001 的 18。出库合计 510,799、净出库 502,808、退货率 1.560%。
+>
+> 三列新指标同周实测：差异明细 53 行（MUMUSO 43 / X BEAUTY 10，11-15 周日无差异记录）→ 日均 7.57；
+> 订单 444,640 / 分配 442,066 / 配送 440,999 → 分配满足率 99.42%、配送满足率 99.18%。
+> 满足率日期按单据 `LOCATENO` 内嵌的配送作业日（第 3~8 位 `YYMMDD`）归集，与左侧数量列的 `omdeliver.sheetdate` 略有差异
+> （同周按 `sheetdate` 圈定订单 447,038 件、按 `LOCATENO` 圈定 444,640 件）。
+>
+> 集装箱同周实测：MUMUSO 14 个、DUOZOULU 3 个、X BEAUTY 0 个；`BMOU6220534`、`DRYU9883399` 两个柜子两品牌共用，
+> 因此**合计行按箱号去重为 15**，不等于各品牌相加的 17 —— 这是刻意的，避免重复计柜。
+> 该周 17 个柜子的 `imimport.flag` 全部为 100，所以 C 列显示 `14 / 14`、`3 / 3`、合计 `15 / 15`，D 列全部标红；
+> 混排（部分完成）已用人为造数据验证：C 显示 `13 / 14`，D 中未完成的 `APHU7247067` 为黑色、其余为红色。
+>
+> **未纳入**：`umuntread` 本周还有 9112004 共 236 件，业务方模板只定义了三种退货类型，未计入退货合计。
+
+> **未匹配品牌兜底**：业务方给的原始 SQL 用 `INNER JOIN bmgoodsowner`，会把商品主数据未设品牌的明细整行剔除
+> （2026-11-09~11-15 实测：W90 有 6 行 gdid 的 `brandid` 为空，导致品牌合计比各货主合计少 860 件）。
+> 现改为 `LEFT JOIN` + `COALESCE(..., 'UNMAPPED')`，未匹配的归到「未匹配品牌 Unmapped」一行，
+> 保证本页合计**恒等于**各货主页合计，同时把主数据缺口暴露出来。
 
 | 项 | 值 |
 | --- | --- |

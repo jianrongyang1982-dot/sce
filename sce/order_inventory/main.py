@@ -167,12 +167,12 @@ _SHEET_KEY_MAP = {
     "8 退货(部门) Requisition Return": "returns_dept",
     "9 库存 Inventory": "inventory",
     "10 呆滞库存 Slow-moving": "slow_moving",
-    "11 配送差异 Delivery Discrepancy": "delivery_variance",
-    "12 配送差异率 Delivery Discrepancy Rate": "delivery_diff_rate",
-    "13 配送满足率 Fill Rate": "fill_rate",
-    "14 配送满足率分析 Fill Rate Analysis": "fill_rate_analysis",
-    "15 品牌配送满足率分析 Brand Fill Rate Analysis": "brand_fill_rate",
-    "16 每周作业监控 Weekly Operations": "weekly_ops",
+    "12 配送差异 Delivery Discrepancy": "delivery_variance",
+    "13 配送差异率 Delivery Discrepancy Rate": "delivery_diff_rate",
+    "14 配送满足率 Fill Rate": "fill_rate",
+    "15 配送满足率分析 Fill Rate Analysis": "fill_rate_analysis",
+    "16 品牌配送满足率分析 Brand Fill Rate Analysis": "brand_fill_rate",
+    "17 每周作业监控 Weekly Operations": "weekly_ops",
     "1 集装箱跟踪 Container Tracking": "container_tracking",
 }
 
@@ -185,11 +185,28 @@ def _get_sheet_key(name: str) -> str:
 # 周报页在 config.sheets 中的 type 标识
 _WEEKLY_SHEET_TYPE = "weekly_ops"
 
+# 周报工作簿页 2~5 的附加页（与日报同源 SQL，2026-11-18 新增）：
+# 名称必须与 config.sheets 里的 name 完全一致，按此顺序出页。
+_WEEKLY_EXTRA_SHEETS = (
+    "9 库存 Inventory",
+    "10 呆滞库存 Slow-moving",
+    "13 配送差异率 Delivery Discrepancy Rate",
+    "16 品牌配送满足率分析 Brand Fill Rate Analysis",
+)
+
 
 def _find_weekly_sheet(sheets_config: list) -> Optional[dict]:
     """在 config.sheets 里找出周报页（type = weekly_ops）"""
     for s in sheets_config or []:
         if s.get("type") == _WEEKLY_SHEET_TYPE:
+            return s
+    return None
+
+
+def _find_sheet_by_name(sheets_config: list, name: str) -> Optional[dict]:
+    """按 config.sheets 的 name 精确查找一页"""
+    for s in sheets_config or []:
+        if str(s.get("name") or "").strip() == name:
             return s
     return None
 
@@ -231,7 +248,7 @@ def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
         week_start = datetime.strptime(date_params["WEEKLY_START"], "%Y-%m-%d").date()
         week_end = datetime.strptime(date_params["WEEKLY_END"], "%Y-%m-%d").date()
 
-        # 3. 只执行周报那一页的 SQL
+        # 3. 执行 SQL：周报页 + 4 个附加分析页（库存 / 呆滞 / 配送差异率 / 品牌满足率）
         sql_dir = _abs("sql")
         sheet_cfg = _find_weekly_sheet(config.get("sheets", []))
         if not sheet_cfg:
@@ -240,6 +257,21 @@ def run_weekly_job(config: dict, skip_email: bool = False, base_date=None):
         if data is None:
             raise RuntimeError("周报 SQL 未取到数据（检查 sql/ 下的周报文件是否存在）")
         sheet_data_map = {_get_sheet_key(sheet_cfg.get("name", "")): data}
+
+        # 附加页与日报同源 SQL（页 2~5）。这几页的时间窗各自独立（库存=当前时点、
+        # 差异率/满足率=近 12 个自然月），不吃 WEEKLY_* 区间，所以直接复用日报的
+        # sheet 配置执行即可。任一页取数失败只跳过该页（值为 None → 页面出「暂无数据」
+        # 占位），不能让整份周报挂掉。
+        for extra_name in _WEEKLY_EXTRA_SHEETS:
+            extra_cfg = _find_sheet_by_name(config.get("sheets", []), extra_name)
+            if not extra_cfg:
+                logger.warning(f"周报附加页配置缺失，已跳过: {extra_name}")
+                continue
+            extra_data = execute_sheet_sql(db, query_builder, extra_cfg, sql_dir)
+            if extra_data is None:
+                logger.warning(f"周报附加页取数失败，已跳过: {extra_name}")
+                continue
+            sheet_data_map[_get_sheet_key(extra_cfg.get("name", ""))] = extra_data
 
         # 4. 生成独立周报 Excel
         output_dir = (weekly_config.get("output_dir")

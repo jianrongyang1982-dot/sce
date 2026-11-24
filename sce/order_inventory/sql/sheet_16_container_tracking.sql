@@ -71,7 +71,7 @@ FROM (
     ) t6
         ON t3.entid = t6.entid AND t3.sheetid = t6.sheetid
     WHERE t1.flag <> 99
-      AND t1.ownerid NOT IN ('W90')
+   --   AND t1.ownerid NOT IN ('W90')
     GROUP BY t5.brandid, t1.sheetid
 ) x
 WHERE x.Receive_Date >= {{LAST_30_START}}
@@ -150,7 +150,7 @@ FROM (
         ) t6
             ON t3.entid = t6.entid AND t3.sheetid = t6.sheetid
         WHERE t1.flag <> 99
-          AND t1.ownerid NOT IN ('W90')
+        --  AND t1.ownerid NOT IN ('W90')
         GROUP BY t5.brandid, t1.sheetid
     ) x
     WHERE 1 = 1

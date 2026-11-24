@@ -19,7 +19,7 @@ SELECT
     MAX(T1.deptname) AS Department_Name,
     COUNT(DISTINCT T1.gdid) AS Sku_Count,
     SUM(T1.qty) AS Inventory_Qty,
-    SUM(T1.QTY*T5.advicecost) as Inventory_Amount
+    SUM(T1.QTY*T5.adviceprice) as Inventory_Amount
 FROM iscewmsdb.invcellqty T1
 INNER JOIN iscewmsdb.cmcell T2
     ON T1.SHOPID = T2.SHOPID
