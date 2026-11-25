@@ -11,7 +11,7 @@
     2. Outbound Order Management -> 2.1「3 零售发货 Retail」今日维度
                                     2.2「4 批发客户发货 Wholesale」今日维度
                                     2.3「5 领用部门 Requisition」今日维度
-                                    2.4「汇总总览 Overview」第 38~48 行（按品牌，本月 MTD）
+                                    2.4「汇总总览 Overview」按品牌口径（完整自然月，与 Excel 同源取数）
     3. Delivery Fulfillment Rate -> 「16 品牌配送满足率分析 Brand Fill Rate」
     4. Delivery Discrepancy Rate -> 「12 配送差异 Delivery Discrepancy」的「差异行数 品牌×月份」块
     5. Inventory Management      -> 5.1「9 库存 Inventory」仅 000000 存货地（含该存货地内的 SKU 数）；
@@ -410,7 +410,7 @@ def _section_outbound_today(data_map: Dict) -> List[Tuple[str, str, str]]:
 
 
 def _section_outbound(data_map: Dict) -> Tuple[str, str]:
-    """2.4 By Brand Summary：总览第 38~48 行（按品牌汇总，本月 MTD）。"""
+    """2.4 By Brand Summary：与「汇总总览 Overview」同源（按品牌，完整自然月）。"""
     keys = ("retail", "wholesale", "requisition",
             "returns_store", "returns_wholesale", "returns_dept")
     retail = _mtd_by_brand(data_map, "retail")
@@ -721,8 +721,9 @@ def build_daily_mail_body(
         f'<div style="{_H2}">2. Outbound Order Management</div>',
         *today_blocks,
         f'<div style="{_H3}">2.4 By Brand Summary — month-to-date</div>',
-        f'<div style="{_SRC}">Source: sheet <i>汇总总览 Overview</i>, rows 38–48 — '
-        f'By Brand Summary, month-to-date. Outbound Total = Retail + Wholesale + '
+        f'<div style="{_SRC}">Source: sheet <i>汇总总览 Overview</i> (by brand, full calendar month) '
+        f'— same basis as the Excel overview; numbers are computed from the underlying detail '
+        f'queries, not from cell formulas. Outbound Total = Retail + Wholesale + '
         f'Requisition; Return Rate = Returns ÷ Outbound.</div>',
         t2,
 

@@ -19,7 +19,7 @@
 
 两个报表子系统并存、互不改动工作簿：
 
-- `sce/order_inventory/` — 日报（当前 18 页）+ 独立周报（1 个 SQL 文件 / 10 个 @query）
+- `sce/order_inventory/` — 日报（当前 18 页，含月口径「汇总总览 Overview」）+ 独立周报（1 个 SQL 文件 / 15 个 @query）
 - `sce/wh_operation/` — 6 页明细日报 + 8 页效率报表（14 个 SQL，两封独立邮件 / 两个独立附件）
 
 > **命名说明**：`order_inventory` 在项目里习称「17 页日报」，因为 `config.yml::sheets` 配了 17 项；
@@ -492,7 +492,7 @@ main.exe                 # 常驻调度
 | 2.1 Retail — today | 按品牌：店数、订单数、订单行数、订单数量、实际拣货箱数 | 页「3 零售发货 Retail」今日维度（`brand_period` `period='today'`） |
 | 2.2 Wholesale — today | 同上（客户数） | 页「4 批发客户发货 Wholesale」今日维度 |
 | 2.3 Requisition — today | 同上（部门数） | 页「5 领用部门 Requisition」今日维度 |
-| 2.4 By Brand Summary | 按品牌：零售/批发/领用、出库合计、退货合计、净出库、退货率 | 页「汇总总览 Overview」第 38~48 行（⑥ 按品牌汇总，本月 MTD） |
+| 2.4 By Brand Summary | 按品牌：零售/批发/领用、出库合计、退货合计、净出库、退货率 | 页「汇总总览 Overview」按品牌月汇总（完整自然月，与 Excel 同源取数，非单元格公式） |
 | 3. Delivery Fulfillment Rate | 品牌 × 月份，配送行数满足率 + 年度重算列 | 页「16 品牌配送满足率分析 Brand Fill Rate」 |
 | 4. Delivery Discrepancy Rate | 品牌 × 月份，差异行数（短发 + 超发） | 页「12 配送差异 Delivery Discrepancy」⑦ 差异行数块；页「13 配送差异率 Delivery Discrepancy」为**品牌为行 × 月份为列（近 12 个月）**的两块千分比（数量差异率 / SKU 差异率），非行数。页签名受 31 字符上限限制，英文省去末尾 `Rate`（中文「差异率」已表达），页内 A1 标题仍为完整 `Delivery Discrepancy Rate` |
 | 5. Inventory Management | 5.1 数量/金额/SKU 数（仅 `000000` Normal 存货地，SKU = 该存货地内 `COUNT(DISTINCT gdid)`）；5.2 **单表 12 列**：四档库龄各分 `SKU` / `Amt` 两个子列 + 四档合计 + 呆滞率（金额 = 库存数量 × `v_goods.adviceprice`，无建议零售价的品牌金额显示 `-` 且不计入合计） | 页「9 库存 Inventory」/ 页「10 呆滞库存 Slow-moving」（金额取 `Inv_amt_30d/90d/180d/Other`，与页内 D/F/H/J/L 金额列同源） |
@@ -502,6 +502,22 @@ main.exe                 # 常驻调度
 1.3 与页「1 集装箱跟踪」第三段同一份 SQL（`monthly_container`），两处都是**近 12 个自然月**（当月往前推 11 个月，每月 1 号至月末完整归集，窗口起点 = `{{MONTH_12_START}}`）；箱量口径为「去重标准箱号」——`Container_No` 匹配 `^[A-Z]{4}[0-9]+$` 才计入，非标准箱号（空值/纯数字/含符号）不计，该月可能为 0。
 
 改版式只需改 `mail_body.py`，改主题只改 `config.yml`；二者都不影响 Excel 生成。发信前的 `--no-email` 仍可只出附件。
+
+### 8.4.1 日报「汇总总览 Overview」（2026-11-25 改版）
+
+旧的「运营汇总总览」（五时段 + 跨表公式，`sheet_02_overview.sql`）**已删除**，第 2 页改为复用周报总览的上下分块版式，但按**完整自然月**取数。
+
+| 项 | 说明 |
+| --- | --- |
+| SQL | `sheet_19_monthly_overview.sql`：从 `sheet_15_weekly_ops.sql` 的 7 个 `brand_*` 查询派生，只把 `{{WEEKLY_START}}/{{WEEKLY_END}}` 换成 `{{MONTH_START}}/{{MONTH_END}}`，口径逐字一致 |
+| 日期 | `{{MONTH_START}}` = 本月 1 号，`{{MONTH_END}}` = 当月最后一天（`calendar.monthrange`）。`QueryBuilder` 新增这两个参数；**`THIS_MONTH_END` 仍是「今天 / MTD」，不能混用** |
+| 块 1 入库 | A~C 品牌编码 / 品牌名称 / 集装箱数（已完成 / 总数），D~G Inbound Receiving，H~K Inbound Putaway；**不再显示「集装箱号 Container No.」列**，但仍保留箱数（完成判定 `imimport.flag=100`，跨品牌去重） |
+| 块 2 出库 | A~B 品牌，C~F 零售 / 批发 / 领用 / 出库合计，G~I 退货合计 / 净出库 / 退货率，J~L 日均差异行数 / 分配满足率 / 配送满足率，**M = 配送箱数 Delivery Boxes** |
+| 配送箱数 | **SQL 待补**：表头黄底，数据行与合计行均写浅灰 `-`（不写 0）。补齐后在 SQL 增加按品牌查询、在 `write_row` 的 `values` 里写列 13 即可 |
+| 日均差异行数 | 本期差异行数 ÷ **本月已进行天数**（报表基准日为止）；周报仍是 ÷ 7 固定自然日 |
+| 页名 / 标题 | 页签名仍为「汇总总览 Overview」（保持日报第 2 页位置不变），A1 改为「月汇总总览 Monthly Overview（YYYY-MM-01 ~ YYYY-MM-月末）」 |
+
+> 周报「周汇总总览 Overview」**未受影响**：仍是 12 列 A~L、保留箱号列与标红、`÷7` 日均。两页共用 `ReportGenerator.add_overview_sheet(data, mode="weekly"/"monthly")`，`add_weekly_overview_sheet()` 是周口径的兼容包装。
 
 ### 8.5 工作簿双语版式（说明页 + 副标题行）
 
@@ -515,7 +531,7 @@ main.exe                 # 常驻调度
 实现要点：
 
 - `report_generator.py::add_brand_period_sheet()` 新增 `subtitle_en` 参数；为空时**不插行**，版式与旧版逐行一致（向后兼容）。
-- 行号由 `shift = 1 if has_en else 0` 统一推导，`data_start_row = 5 + ro + shift`，`freeze_panes = f"B{data_start_row}"`；合计行 `=SUM(B{data_start_row}:B{last_data_row})` 与「汇总总览」的跨表引用均自动跟随，无需手工改。
+- 行号由 `shift = 1 if has_en else 0` 统一推导，`data_start_row = 5 + ro + shift`，`freeze_panes = f"B{data_start_row}"`；合计行 `=SUM(B{data_start_row}:B{last_data_row})` 自动跟随，无需手工改。（旧「汇总总览」的跨表引用已随该页删除，现总览直接取 SQL 数据。）
 - ① 集装箱跟踪页：`row = 4` 起渲染明细、冻结 `C4`；⑫ 配送差异页：整页英文说明在行 3，三套自 `row_offset = 3` 起纵向排列，冻结 `B4`。
 - 改副标题文案只改各 `add_*_sheet()` 的 `subtitle` / `subtitle_en` 字符串，不涉及取数逻辑。
 

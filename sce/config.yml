@@ -149,8 +149,13 @@ sheets:
     type: static_guide
 
   - name: "汇总总览 Overview"
-    sql_file: "sheet_02_overview.sql"
-    type: summary
+    sql_file: "sheet_19_monthly_overview.sql"
+    type: monthly_overview
+    # 2026-11-25 改版：删除旧的「运营汇总总览」（sheet_02_overview.sql，五时段 + 跨表公式），
+    # 改为复用周报总览的上下分块版式（按品牌）；取数范围 = 完整自然月
+    # {{MONTH_START}} ~ {{MONTH_END}}（1 号 ~ 月末最后一天），不是周报的一周。
+    # SQL 含 7 个 brand_* 查询（与周报同源，只换日期占位符）；
+    # 页面删除「集装箱号 Container No.」列，Outbound 新增「配送箱数」占位列（SQL 待补）。
 
   - name: "1 集装箱跟踪 Container Tracking"
     sql_file: "sheet_16_container_tracking.sql"
@@ -380,7 +385,8 @@ sheets:
     #         brand_container_weekly
     #                          —— 按「品牌 × 箱号」一箱一行，带收货完成标记
     #                             （页面拼「已完成 / 总数」，完成的箱号标红）
-    #       后 7 个 brand_* 服务周报工作簿第 1 页「周汇总总览 Overview」
+    #       后 7 个 brand_* 同时服务两处：周报工作簿第 1 页「周汇总总览 Overview」（周窗口），
+    #       以及日报第 2 页「汇总总览 Overview」（sheet_19_monthly_overview.sql，月窗口）
     #       考勤三列（Head Count / Working Hours / OT Hours）无 WMS 数据源，程序端留空
     #       独立周报工作簿的页序（共 6 页，2026-11-18 扩充）：
     #         1 周汇总总览 Overview（本页 SQL，按品牌）

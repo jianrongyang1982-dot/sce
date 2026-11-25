@@ -1,6 +1,7 @@
 """
 SQL 查询构建与解析模块
 """
+import calendar
 import logging
 import os
 import re
@@ -76,6 +77,11 @@ class QueryBuilder:
         # 本月
         this_month_start = today.replace(day=1)
         this_month_end = today_end
+        # 完整自然月（月初 1 号 ~ 月末最后一天），供日报「月汇总总览」使用。
+        # 注意 THIS_MONTH_END 仍是「今天」(MTD)，不能改，否则日报各明细页的
+        # 本月累计口径会被撑到月末。两者刻意分开。
+        month_start = this_month_start
+        month_end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
 
         # 上月
         if today.month == 1:
@@ -111,6 +117,8 @@ class QueryBuilder:
             "WEEKLY_END": weekly_end.strftime("%Y-%m-%d"),
             "THIS_MONTH_START": this_month_start.strftime("%Y-%m-%d"),
             "THIS_MONTH_END": this_month_end.strftime("%Y-%m-%d"),
+            "MONTH_START": month_start.strftime("%Y-%m-%d"),
+            "MONTH_END": month_end.strftime("%Y-%m-%d"),
             "LAST_MONTH_START": last_month_start.strftime("%Y-%m-%d"),
             "LAST_MONTH_END": last_month_end.strftime("%Y-%m-%d"),
             "LAST_30_START": last_30_start.strftime("%Y-%m-%d"),
