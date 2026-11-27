@@ -155,7 +155,8 @@ sheets:
     # 改为复用周报总览的上下分块版式（按品牌）；取数范围 = 完整自然月
     # {{MONTH_START}} ~ {{MONTH_END}}（1 号 ~ 月末最后一天），不是周报的一周。
     # SQL 含 7 个 brand_* 查询（与周报同源，只换日期占位符）；
-    # 页面删除「集装箱号 Container No.」列，Outbound 新增「配送箱数」占位列（SQL 待补）。
+    # 页面删除「集装箱号 Container No.」列，Outbound 末列「配送箱数 Delivery Boxes」
+    # 取自 brand_outbound_weekly.box_count（按品牌 × 单据类型去重箱号后求和）。
 
   - name: "1 集装箱跟踪 Container Tracking"
     sql_file: "sheet_16_container_tracking.sql"
@@ -296,6 +297,13 @@ sheets:
     # 注意: 本页只做品牌汇总。31 天以上商品明细已拆到页 11「呆滞库存明细 Slow-moving Detail」，
     #       明细页与页 10 共用本 SQL 的 @query:slow_moving_detail，因此不单独配 sheets 条目
     #       （页 11 不执行 SQL，只复用 slow_moving 的取数结果）。
+    #       2026-11-27 本 SQL 新增两个 30 天查询（共 4 个 @query），供页 11 在「最近出库」后
+    #       补「30 天内下单量 orderqty / 30 天内分配量 locateqty / 30 天内验收量 checkqty」三列：
+    #         slow_moving_30d_outbound  —— omExp，滚动 30 天含当天，单据类型
+    #                                      9123000/9123008/9123002/9123003
+    #         slow_moving_30d_receiving —— imchecksum，排除 flag=99，按单据日 sheetdate
+    #       两者粒度均为品牌 × 商品，页面合计按 (品牌, 商品) 去重；
+    #       两查询还各带 MAX(sheetdate)，供页 11 末两列显示最近下单日 / 最近验收日。
     # 指标: Aging_30_Bucket, Aging_90_Bucket, Aging_180_Bucket, More_Than_Aging_Bucket
     #       Inv_amt_30d, Inv_amt_90d, Inv_amt_180d, Inv_amt_Other（金额 = 库存数量 × adviceprice）
     # 注意: 统计的是 SKU 数量，非库存数量；deptid 过滤 '000000'

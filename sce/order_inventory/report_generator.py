@@ -251,12 +251,12 @@ class ReportGenerator:
              "as picked cartons); all other sheets use the document date (Sheet_Date)."),
             ("汇总总览 Overview（月口径）", "Overview (calendar month)",
              "第 2 页按品牌汇总，数据范围 = 本月 1 号 ~ 月末最后一天，与周报总览同版式（上下两块：入库 Inbound / 出库 Outbound）。"
-             "集装箱只保留「已完成 / 总数」，不再列箱号；出库末列「配送箱数 Delivery Boxes」SQL 待补，当前黄底 + 浅灰「-」占位。"
+             "集装箱只保留「已完成 / 总数」，不再列箱号；出库末列「配送箱数 Delivery Boxes」取自配送单明细的去重箱号数。"
              "日均差异行数 = 本期差异行数 ÷ 本月已进行天数（到报表基准日为止）。",
              "Sheet 2 summarises by brand for the full calendar month (1st to month end), using the same "
              "two-block layout as the weekly overview (Inbound / Outbound). Containers show only "
              "'completed / total' without the container-number list; the last Outbound column "
-             "'Delivery Boxes' has no SQL yet and is shown as a highlighted placeholder '-'. "
+             "'Delivery Boxes' counts distinct delivery carton numbers (omdeliveritem.lpnname) by brand. "
              "Average discrepancy lines = period lines / days elapsed in the current month."),
             ("① 集装箱跟踪 Container Tracking", "1. Container Tracking",
              "数据源为验收单 imchecksum / imchecksumitem + DHA 单 imimport / imimportitem + 品牌维表 bmgoodsowner / bmbrand；"
@@ -360,16 +360,22 @@ class ReportGenerator:
              "首列「库龄档」标注 31-90d / 91-180d / >180d；排序 = 库龄档升序 → 档内库龄天数倒序 "
              "→ 品牌编码 → 商品编码（最老的在最前）。"
              "列：库龄档、品牌编码/名称、商品编码/名称、条码、单位、库存数量、库龄天数、"
-             "最近入库/出库、建议零售价、库存金额。末尾合计行给出 SKU 数（明细行数）、库存数量与库存金额。"
+             "最近入库/出库、**30 天内下单量 / 分配量 / 验收量**（omExp 与 imchecksum，"
+             "滚动 30 天，按品牌 × 商品取数，同商品多存货地时合计去重）、建议零售价、库存金额、"
+             "30 天内验收日期 / 下单日期（MAX(sheetdate)，无单留空）。"
+             "末尾合计行给出 SKU 数（明细行数）、库存数量、30 天三列与库存金额。"
              "金额 = 库存数量 × 建议零售价；无建议零售价的商品金额显示 - 且不计入合计。",
              "Item-level detail for items older than 30 days (the 0-30 bucket is not listed), as one "
              "continuous table with a single header, **not split into bucket sections**. The first "
              "column (Aging Bucket) marks 31-90d / 91-180d / >180d; sorted by bucket ascending, then "
              "aging days descending within a bucket, then brand code and item no (oldest first). "
              "Columns: bucket, brand code/name, item no/name, barcode, unit, qty, aging days, last in/out "
-             "date, advice price, stock amount. The total row gives the SKU count (detail rows), on-hand "
-             "qty and stock amount. Amount = qty x advice price; items without an advice price show - "
-             "and are excluded from the total."),
+             "date, **30-day order / allocated / receiving qty** (omExp and imchecksum, rolling 30 days, "
+             "by brand x item; the total de-duplicates items stored in multiple locations), advice price, "
+             "stock amount, 30-day last receiving / order date (MAX(sheetdate), blank when no document "
+             "in the window). The total row gives the SKU count (detail rows), on-hand qty, 30-day totals "
+             "and stock amount. "
+             "Amount = qty x advice price; items without an advice price show - and are excluded."),
             ("⑫ 配送差异 Delivery Discrepancy", "12. Delivery Discrepancy",
              "按 Ration_Dif 分三套完整纵向排列：短发 Short（1）/ 超发 Over（2）/ 全部差异 All Variances（1+2，SQL 单独聚合去重指标，与改造前口径一致）；"
              "每套含「品牌 × 五时段」+「月度统计按品牌分块转置」（同 ③ 零售发货页），月度块 A 列标签为「类型·品牌」组合、块间留空白行、末块为该类型全品牌小计；"
@@ -2358,12 +2364,25 @@ class ReportGenerator:
     def add_slow_moving_detail_sheet(self, data=None):
         """Sheet 11: 31 天以上呆滞商品明细（独立页 · 单表头 · 连续数据行）。
 
-        数据源: sheet_11_slow_moving.sql -> @query:slow_moving_detail（与页 10 同源）
+        数据源: sheet_11_slow_moving.sql
+          @query:slow_moving_detail（与页 10 同源）→ 主体明细
+          @query:slow_moving_30d_outbound（2026-11-27 新增）→ 最近出库后两列
+            30 天内下单量 / 30 天内分配量（omExp，ORDERQTY / LOCATEQTY）
+          @query:slow_moving_30d_receiving（2026-11-27 第二批新增）→ 再补一列
+            30 天内验收量（imchecksum，SUM(checkqty)，排除 flag=99）
+          两个查询同时提供 Order_Date / Receiving_Date = MAX(t1.sheetdate)，
+            对应表末两列「30 天内下单日期 / 验收日期」
         只列 31-90 / 91-180 / >180 三档，**0-30 天不显示**。
 
         2026-11-18 从页 10 下半部分拆出：不再按库龄档分段、不重复表头，
         改为「库龄档」列 + 一张连续表；排序 = 库龄档升序 → 档内库龄天数倒序
         → 品牌编码 → 商品编码（最老的在最前）。
+
+        2026-11-27 在「最近出库」后插入三列：30 天内下单量 / 分配量 / 验收量。
+        查询粒度是「品牌 × 商品」，而明细粒度是「存货地 × 货主 × 商品」，
+        因此同一商品出现在多个存货地时各明细行显示相同数量，
+        合计行按 (品牌, 商品) 去重后再求和，避免重复计件；
+        日期列取各自查询里的 MAX(sheetdate)，无窗口内单据时留空。
         """
         ws = self.wb.create_sheet("11 呆滞库存明细 Slow-moving Detail")
         headers = [
@@ -2373,9 +2392,13 @@ class ReportGenerator:
             "条码\nBarcode", "单位\nUnit",
             "库存数量\nInventory Qty", "库龄天数\nAging Days",
             "最近入库\nLast In Date", "最近出库\nLast Out Date",
+            "30天内下单量\nOrder Qty (30d)", "30天内分配量\nAllocate Qty (30d)",
+            "30天内验收量\nReceiving Qty (30d)",
             "建议零售价\nAdvice Price", "库存金额\nInventory Amount",
+            "30天内验收日期\nReceiving Date (30d)",
+            "30天内下单日期\nOrder Date (30d)",
         ]
-        ncol = len(headers)                 # 13（A~M）
+        ncol = len(headers)                 # 18（A~R）
         BUCKET_LABEL = {2: "31-90d", 3: "91-180d", 4: ">180d"}
 
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
@@ -2398,6 +2421,49 @@ class ReportGenerator:
         ws.row_dimensions[2].height = 28
 
         rows = self._extract_rows(data, "slow_moving_detail")
+
+        # 30 天下单 / 分配量：SQL 粒度 = 品牌 × 商品；两边统一转字符串键，
+        # 避免 Brand_ID 一边 int、一边 str 时关联不上
+        outbound_30d: dict = {}
+        for r in self._extract_rows(data, "slow_moving_30d_outbound"):
+            key = (str(r.get("Brand_ID") or "").strip(),
+                   str(r.get("Item_No") or "").strip())
+            outbound_30d[key] = (
+                float(r.get("Order_Qty_30d") or 0),
+                float(r.get("Allocate_Qty_30d") or 0),
+            )
+
+        # 30 天验收量：同样按 (品牌, 商品) 建索引，与出段两列共用关联键
+        receiving_30d: dict = {}
+        for r in self._extract_rows(data, "slow_moving_30d_receiving"):
+            key = (str(r.get("Brand_ID") or "").strip(),
+                   str(r.get("Item_No") or "").strip())
+            receiving_30d[key] = float(r.get("Receiving_Qty_30d") or 0)
+
+        # 最近下单 / 验收日期：与数量列同一组查询，MAX(sheetdate)
+        def _as_date(v):
+            if isinstance(v, datetime):
+                return v.date()
+            if isinstance(v, date):
+                return v
+            if isinstance(v, str) and v.strip():
+                try:
+                    return date.fromisoformat(v.strip()[:10])
+                except ValueError:
+                    return None
+            return None
+
+        order_date_30d: dict = {}
+        for r in self._extract_rows(data, "slow_moving_30d_outbound"):
+            key = (str(r.get("Brand_ID") or "").strip(),
+                   str(r.get("Item_No") or "").strip())
+            order_date_30d[key] = _as_date(r.get("Order_Date"))
+        recv_date_30d: dict = {}
+        for r in self._extract_rows(data, "slow_moving_30d_receiving"):
+            key = (str(r.get("Brand_ID") or "").strip(),
+                   str(r.get("Item_No") or "").strip())
+            recv_date_30d[key] = _as_date(r.get("Receiving_Date"))
+
         items: List[tuple] = []
         for r in rows:
             try:
@@ -2443,26 +2509,39 @@ class ReportGenerator:
                     if isinstance(v, datetime):
                         v = v.date()
                     ws.cell(row=row, column=col, value=v).number_format = "yyyy-mm-dd"
-                ws.cell(row=row, column=12, value=price).number_format = "#,##0.00"
+                row_key = (str(r.get("Brand_ID") or "").strip(),
+                           str(r.get("Item_No") or "").strip())
+                # 30 天内下单量 / 分配量：无 30 天内单据时记 0（不是「无数据」）
+                oq, dq = outbound_30d.get(row_key, (0, 0))
+                ws.cell(row=row, column=12, value=oq).number_format = "#,##0"
+                ws.cell(row=row, column=13, value=dq).number_format = "#,##0"
+                ws.cell(row=row, column=14,
+                        value=receiving_30d.get(row_key, 0)).number_format = "#,##0"
+                ws.cell(row=row, column=15, value=price).number_format = "#,##0.00"
                 # 无建议零售价（如 Hooga 1999）：金额显示 - 并置灰，与页 10 口径一致
                 priced = price > 0
                 amt_cell = ws.cell(
-                    row=row, column=13,
+                    row=row, column=16,
                     value=float(r.get("Inventory_Amount") or 0) if priced else NO_DATA)
                 if priced:
                     amt_cell.number_format = "#,##0.00"
                 else:
                     amt_cell.font = FONT_NODATA
+                # 最近验收 / 下单日期：窗口内无单据时留空
+                ws.cell(row=row, column=17,
+                        value=recv_date_30d.get(row_key)).number_format = "yyyy-mm-dd"
+                ws.cell(row=row, column=18,
+                        value=order_date_30d.get(row_key)).number_format = "yyyy-mm-dd"
 
                 for col in range(1, ncol + 1):
                     cell = ws.cell(row=row, column=col)
-                    if not (col == 13 and not priced):
+                    if not (col == 16 and not priced):
                         cell.font = FONT_DATA
                     cell.alignment = ALIGN_CENTER
                     cell.border = THIN_BORDER
                 row += 1
 
-        # 合计行：SKU 数（明细行数）+ 库存数量 + 库存金额
+        # 合计行：SKU 数（明细行数）+ 库存数量 + 30 天三列 + 库存金额
         total_row = row
         label = (f"合计 Total　·　{len(items):,} 个 SKU" if items else "合计 Total")
         ws.cell(row=total_row, column=1, value=label)
@@ -2470,8 +2549,28 @@ class ReportGenerator:
         if items:
             ws.cell(row=total_row, column=8,
                     value=f"=SUM(H{start_row}:H{total_row - 1})").number_format = "#,##0"
+            # 30 天两列按 (品牌, 商品) 去重：同一商品跨存货地会占多行，
+            # 直接 SUM 列会重复计件，故在 Python 侧去重后写数值
+            seen_30d = set()
+            tot_order_30d = tot_deliv_30d = tot_recv_30d = 0.0
+            for _, r in items:
+                key = (str(r.get("Brand_ID") or "").strip(),
+                       str(r.get("Item_No") or "").strip())
+                if key in seen_30d:
+                    continue
+                seen_30d.add(key)
+                oq, dq = outbound_30d.get(key, (0, 0))
+                tot_order_30d += oq
+                tot_deliv_30d += dq
+                tot_recv_30d += receiving_30d.get(key, 0)
+            ws.cell(row=total_row, column=12,
+                    value=tot_order_30d).number_format = "#,##0"
             ws.cell(row=total_row, column=13,
-                    value=f"=SUM(M{start_row}:M{total_row - 1})").number_format = "#,##0.00"
+                    value=tot_deliv_30d).number_format = "#,##0"
+            ws.cell(row=total_row, column=14,
+                    value=tot_recv_30d).number_format = "#,##0"
+            ws.cell(row=total_row, column=16,
+                    value=f"=SUM(P{start_row}:P{total_row - 1})").number_format = "#,##0.00"
         for col in range(1, ncol + 1):
             cell = ws.cell(row=total_row, column=col)
             cell.font = FONT_TOTAL
@@ -2484,14 +2583,21 @@ class ReportGenerator:
         ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=ncol)
         c = ws.cell(row=note_row, column=1, value=(
             "注：仅列 31 天以上商品（0-30 天不列出）；SKU 数 = 明细行数。"
+            "30 天内下单量 / 分配量取 omExp 单据（9123000/9123008/9123002/9123003，"
+            "滚动 30 天含当天，按单据日 sheetdate），粒度为「品牌 × 商品」："
+            "同一商品跨存货地时各明细行显示相同数量，合计按 (品牌, 商品) 去重；"
+            "无 30 天内单据记 0。30 天内验收量取验收单 imchecksum（排除 flag=99，"
+            "按单据日 sheetdate，SUM(checkqty)），同样按品牌 × 商品去重；"
+            "末两列为各自查询的 MAX(sheetdate)（窗口内最近验收日 / 最近下单日），无单留空。"
             "金额 = 库存数量 × 建议零售价（adviceprice），"
             "商品主数据中无建议零售价的品牌金额显示 - 且不计入合计。"))
         c.font = FONT_SMALL
         c.alignment = ALIGN_LEFT
-        ws.row_dimensions[note_row].height = 18
+        ws.row_dimensions[note_row].height = 32
 
         widths = {1: 12, 2: 10, 3: 20, 4: 15, 5: 34, 6: 16, 7: 8,
-                  8: 12, 9: 11, 10: 12, 11: 12, 12: 13, 13: 15}
+                  8: 12, 9: 11, 10: 12, 11: 12, 12: 14, 13: 15,
+                  14: 15, 15: 13, 16: 15, 17: 15, 18: 15}
         for col in range(1, ncol + 1):
             ws.column_dimensions[get_column_letter(col)].width = widths.get(col, 14)
         ws.freeze_panes = "C3"
@@ -3461,7 +3567,7 @@ class ReportGenerator:
         mode="monthly"（日报第 2 页，2026-11-25 新增）：
           区间 = 本月 1 号 ~ 月末最后一天（{{MONTH_START}} ~ {{MONTH_END}}），
           **删除「集装箱号 Container No.」列**，Outbound 末尾新增「配送箱数
-          Delivery Boxes」占位列（黄底 + 浅灰「-」，SQL 待补）。
+          Delivery Boxes」列（取自 brand_outbound_weekly.box_count）。
           日均差异行数分母 = 本月已进行天数（到报表基准日为止）。
 
         两模式的数据源都是 7 个 brand_* 查询（各自 SQL 文件只换日期占位符）：
@@ -3535,8 +3641,8 @@ class ReportGenerator:
         brand_ids = sorted(set(rcv) | set(put) | set(obd) | set(ret)
                            | set(fil) | set(dsc) | set(cont_map))
 
-        # 每行 17 个量：品牌编码 / 名称 + 集装箱 2 量 + 入库 3 量 + 出库 4 量
-        #              + 退货 3 量 + 日均差异行数 / 分配满足率 / 配送满足率
+        # 每行 18 个量：品牌编码 / 名称 + 集装箱 2 量 + 入库 3 量 + 出库 4 量
+        #              + 退货 3 量 + 日均差异行数 / 分配满足率 / 配送满足率 + 配送箱数
         rows: List[List[Any]] = []
         for bid in brand_ids:
             r = rcv.get(bid) or {}
@@ -3571,6 +3677,7 @@ class ReportGenerator:
                 self._num(f, "order_qty"),       # 14 订单数量（满足率分母）
                 self._num(f, "allocate_qty"),    # 15 分配数量
                 self._num(f, "delivery_qty"),    # 16 配送数量
+                self._num(o, "box_count"),       # 17 配送箱数（月报 M 列，周报不用）
             ])
         # 合计一律「先汇总再算率」，不能把各品牌的百分比相加
         tot_po = sum(x[4] for x in rows)
@@ -3586,6 +3693,7 @@ class ReportGenerator:
         tot_order = sum(x[14] for x in rows)
         tot_alloc = sum(x[15] for x in rows)
         tot_deliv = sum(x[16] for x in rows)
+        tot_box = sum(x[17] for x in rows)   # 配送箱数：各品牌相加（与 SQL 外层 SUM 同口径）
         # 集装箱合计必须**跨品牌去重**：同一柜子可能装多个品牌的货，
         # 各品牌箱数直接相加会重复计数（本周 14+3=17，去重后 15）。
         tot_boxes: Dict[str, int] = {}
@@ -3643,10 +3751,10 @@ class ReportGenerator:
             12: "配送满足率%\nDeliv Fill Rate",
         }
         if monthly:
-            # SQL 待补：整列黄底 + 数据浅灰「-」，不写 0（避免被误读成真实 0 箱）
-            outbound_left[13] = "配送箱数\nDelivery Boxes\n( SQL 待补 )"
+            # 配送箱数已接 SQL（brand_outbound_weekly.box_count），不再是待补占位列
+            outbound_left[13] = "配送箱数\nDelivery Boxes"
         pending_in = ()
-        pending_out = (13,) if monthly else ()
+        pending_out = ()
         fill_lv1 = PatternFill(start_color=COLOR_HEADER_BG, end_color=COLOR_HEADER_BG, fill_type="solid")
         fill_lv2 = PatternFill(start_color=COLOR_SUBHEADER_BG, end_color=COLOR_SUBHEADER_BG, fill_type="solid")
         fill_pending = PatternFill(start_color="FFFF00", end_color="FFFF00", fill_type="solid")
@@ -3861,13 +3969,17 @@ class ReportGenerator:
                 order_qty, alloc_qty, deliv_qty = v[14], v[15], v[16]
                 # 订单数量为 0 = 该品牌本周没有配送订单，满足率无分母 -> 显示「-」
                 nodata = (11, 12) if not order_qty else ()
-                write_row(data_start_out + i, v[0], v[1], {
+                values = {
                     3: v[7], 4: v[8], 5: v[9], 6: out_total,
                     7: ret_total, 8: net, 9: _rate(ret_total, out_total),
                     10: round(v[13] / period_days, 2),
                     11: _rate(alloc_qty, order_qty),
                     12: _rate(deliv_qty, order_qty),
-                }, rate3_cols=(9,), rate_cols=(11, 12), dec2_cols=(10,),
+                }
+                if monthly:                       # 月报 M 列 = 配送箱数；周报只到 L 列
+                    values[13] = v[17]
+                write_row(data_start_out + i, v[0], v[1], values,
+                    rate3_cols=(9,), rate_cols=(11, 12), dec2_cols=(10,),
                     pending=tuple(sorted(set(nodata) | set(pending_out))))
             total_row_out = data_start_out + len(rows)
 
@@ -3876,13 +3988,17 @@ class ReportGenerator:
             ws.merge_cells(start_row=total_row_out, start_column=1,
                            end_row=total_row_out, end_column=2)
             tot_nodata = (11, 12) if not tot_order else ()
-            write_row(total_row_out, f"合计 Total（{brand_label}）", None, {
+            totals = {
                 3: tot_retail, 4: tot_whole, 5: tot_req, 6: tot_out,
                 7: tot_ret, 8: tot_net, 9: _rate(tot_ret, tot_out),
                 10: round(tot_diff_lines / period_days, 2),
                 11: _rate(tot_alloc, tot_order),
                 12: _rate(tot_deliv, tot_order),
-            }, rate3_cols=(9,), rate_cols=(11, 12), dec2_cols=(10,),
+            }
+            if monthly:
+                totals[13] = tot_box
+            write_row(total_row_out, f"合计 Total（{brand_label}）", None, totals,
+                rate3_cols=(9,), rate_cols=(11, 12), dec2_cols=(10,),
                 pending=tuple(sorted(set(tot_nodata) | set(pending_out))), is_total=True)
 
         # ---------- 列宽 / 冻结 ----------
@@ -3943,8 +4059,10 @@ class ReportGenerator:
         ]
         if monthly:
             notes.append(
-                "注10　块 2 末列「配送箱数 Delivery Boxes」SQL 待补，当前整列黄底 + 浅灰「-」占位；"
-                "补齐后按品牌写入并从 SQL 取数，合计行同样汇总，不写 0。")
+                "注10　块 2 末列「配送箱数 Delivery Boxes」取自 brand_outbound_weekly.box_count："
+                "按品牌 × 单据类型对配送单明细的箱号（omdeliveritem.lpnname）去重计数后求和；"
+                "合计行 = 各品牌箱数相加，同一箱号若跨品牌 / 跨单据类型出现会被重复计入，"
+                "与块 1 集装箱数的跨品牌去重口径不同。")
         note_start = total_row_out + 2
         for i, txt in enumerate(notes):
             r = note_start + i

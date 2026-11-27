@@ -169,3 +169,77 @@ FROM (
 ) x
 WHERE x.Aging_Bucket >= 2
 ORDER BY x.Aging_Bucket, x.Brand_ID, x.Aging_Over_Days DESC, x.Item_No;
+
+-- ============================================================
+-- 以下查询（2026-11-27 新增）供页 11「呆滞库存明细」在「最近出库」之后
+-- 补两列：30 天内下单量 / 30 天内分配量（omExp 单据口径）。
+--   2026-11-27 第三批再补 Order_Date = MAX(t1.sheetdate)（最近一次下单日）。
+--
+-- 口径说明:
+--   1) 单据类型 9123000 / 9123008（零售）、9123002（批发）、9123003（领用）；
+--      排除 9123005，与周报 Outbound 段一致。
+--   2) 日期窗口 {{LAST_30_START}} ~ {{TODAY_DATE}}，滚动 30 天含当天，
+--      按单据日 omexp.sheetdate 归集（与库龄的 lastoutdate 不同源）。
+--   3) 粒度 = 品牌 × 商品(GDID)；orderqty -> Order_Qty_30d，
+--      locateqty -> Allocate_Qty_30d。
+--      注意：业务方初版 SQL 写的是 SUM(realqty) AS Delivery_Qty，但页面要的是
+--      「分配量」；实测呆滞商品 30 天 realqty 全为 0（下单 2,916 / 分配 282 / 配送 0），
+--      2026-11-27 经确认改用 locateqty 作第二列，不用 realqty。
+--   4) 页面按 (Brand_ID, Item_No) 关联明细行；同一商品分布在多个存货地时
+--      各明细行显示同一数量，合计行按 (品牌, 商品) 去重后求和，避免重复计件。
+--   5) Order_Date = MAX(t1.sheetdate)，即该品牌 × 商品在窗口内最近一次下单日。
+--   6) 品牌未匹配（bmgoodsowner 无记录）的明细不在本查询内，页面对应数值列显示 0、日期留空。
+-- ============================================================
+
+-- @query:slow_moving_30d_outbound
+-- 30 天内有单商品的下单量 / 分配量（按品牌 × 商品）
+SELECT
+    t4.brandid              AS Brand_ID,
+    t2.gdid                 AS Item_No,
+    SUM(t2.orderqty)        AS Order_Qty_30d,
+    SUM(t2.locateqty)       AS Allocate_Qty_30d,
+    MAX(t1.sheetdate)       AS Order_Date
+FROM iscewmsdb.omexp t1
+INNER JOIN iscewmsdb.omexpitem t2
+    ON t1.sheetid = t2.sheetid
+LEFT JOIN iscemdmdb.bmgoodsowner t4
+    ON t2.ownerid = t4.ownerid
+    AND t2.gdid = t4.gdid
+INNER JOIN iscemdmdb.bmbrand t5
+    ON t4.brandid = t5.brandid
+WHERE t1.sheettype IN ('9123000', '9123008', '9123002', '9123003')
+  AND t1.sheetdate >= {{LAST_30_START}}
+  AND t1.sheetdate <= {{TODAY_DATE}}
+GROUP BY t4.brandid, t2.gdid;
+
+-- ============================================================
+-- 以下查询（2026-11-27 第二批新增）供页 11「呆滞库存明细」再补一列
+-- 「30 天内验收数量 Receiving Qty (30d)」（imchecksum 验收单口径）。
+--   2026-11-27 第三批再补 Receiving_Date = MAX(t1.sheetdate)（最近一次验收日）。
+--   1) 单据: imchecksum + imchecksumitem，排除 flag = 99 作废单；
+--      按单据日 imchecksum.sheetdate 归集，日期窗口与出段两列相同
+--      （{{LAST_30_START}} ~ {{TODAY_DATE}}，滚动 30 天含当天）。
+--   2) 数量: SUM(t2.checkqty)；Receiving_Date = MAX(t1.sheetdate)，
+--      即该品牌 × 商品在窗口内最近一次验收日；粒度 = 品牌 × 商品(GDID)。
+--      页面按 (Brand_ID, Item_No) 关联明细行，合计按品牌 × 商品去重。
+-- ============================================================
+
+-- @query:slow_moving_30d_receiving
+-- 30 天内验收数量（按品牌 × 商品）
+SELECT
+    t4.brandid              AS Brand_ID,
+    t2.gdid                 AS Item_No,
+    SUM(t2.checkqty)        AS Receiving_Qty_30d,
+    MAX(t1.sheetdate)       AS Receiving_Date
+FROM iscewmsdb.imchecksum t1
+INNER JOIN iscewmsdb.imchecksumitem t2
+    ON t1.sheetid = t2.sheetid
+LEFT JOIN iscemdmdb.bmgoodsowner t4
+    ON t2.ownerid = t4.ownerid
+    AND t2.gdid = t4.gdid
+INNER JOIN iscemdmdb.bmbrand t5
+    ON t4.brandid = t5.brandid
+WHERE t1.flag <> 99
+  AND t1.sheetdate >= {{LAST_30_START}}
+  AND t1.sheetdate <= {{TODAY_DATE}}
+GROUP BY t4.brandid, t2.gdid;

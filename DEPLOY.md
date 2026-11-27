@@ -513,11 +513,32 @@ main.exe                 # 常驻调度
 | 日期 | `{{MONTH_START}}` = 本月 1 号，`{{MONTH_END}}` = 当月最后一天（`calendar.monthrange`）。`QueryBuilder` 新增这两个参数；**`THIS_MONTH_END` 仍是「今天 / MTD」，不能混用** |
 | 块 1 入库 | A~C 品牌编码 / 品牌名称 / 集装箱数（已完成 / 总数），D~G Inbound Receiving，H~K Inbound Putaway；**不再显示「集装箱号 Container No.」列**，但仍保留箱数（完成判定 `imimport.flag=100`，跨品牌去重） |
 | 块 2 出库 | A~B 品牌，C~F 零售 / 批发 / 领用 / 出库合计，G~I 退货合计 / 净出库 / 退货率，J~L 日均差异行数 / 分配满足率 / 配送满足率，**M = 配送箱数 Delivery Boxes** |
-| 配送箱数 | **SQL 待补**：表头黄底，数据行与合计行均写浅灰 `-`（不写 0）。补齐后在 SQL 增加按品牌查询、在 `write_row` 的 `values` 里写列 13 即可 |
+| 配送箱数 | `brand_outbound_weekly` 外层 `SUM(x.box_count)`：内层按「品牌 × 单据类型」`COUNT(DISTINCT omdeliveritem.lpnname)` 后求和；页面数据行写 M 列、合计行 = 各品牌箱数相加（跨品牌不去重，与块 1 集装箱数口径不同） |
 | 日均差异行数 | 本期差异行数 ÷ **本月已进行天数**（报表基准日为止）；周报仍是 ÷ 7 固定自然日 |
 | 页名 / 标题 | 页签名仍为「汇总总览 Overview」（保持日报第 2 页位置不变），A1 改为「月汇总总览 Monthly Overview（YYYY-MM-01 ~ YYYY-MM-月末）」 |
 
 > 周报「周汇总总览 Overview」**未受影响**：仍是 12 列 A~L、保留箱号列与标红、`÷7` 日均。两页共用 `ReportGenerator.add_overview_sheet(data, mode="weekly"/"monthly")`，`add_weekly_overview_sheet()` 是周口径的兼容包装。
+
+### 8.4.2 日报「11 呆滞库存明细 Slow-moving Detail」新增五列（2026-11-27）
+
+页 11 在「最近出库 Last Out Date」之后插入三列、表末追加两列，表宽由 13 列 A~M 扩到 **18 列 A~R**：
+
+| 列 | 名称 | 取数 |
+| --- | --- | --- |
+| L | 30 天内下单量 Order Qty (30d) | `omExp.orderqty` |
+| M | 30 天内分配量 Allocate Qty (30d) | `omExp.locateqty` |
+| N | 30 天内验收量 Receiving Qty (30d) | `imchecksumitem.checkqty` |
+| Q | 30 天内验收日期 Receiving Date (30d) | `MAX(imchecksum.sheetdate)` |
+| R | 30 天内下单日期 Order Date (30d) | `MAX(omExp.sheetdate)` |
+
+- SQL：`sheet_11_slow_moving.sql` 新增 2 个查询（该 SQL 共 4 个 `@query`）：
+  - `@query:slow_moving_30d_outbound`：单据类型 `9123000/9123008`（零售）、`9123002`（批发）、`9123003`（领用）；窗口 `{{LAST_30_START}} ~ {{TODAY_DATE}}`（滚动 30 天含当天，按 `omexp.sheetdate` 归集，与库龄的 `lastoutdate` 不同源）。
+  - `@query:slow_moving_30d_receiving`：`imchecksum` + `imchecksumitem`，排除 `flag=99` 作废单，`SUM(checkqty)`，同样按 `sheetdate` 落在滚动 30 天窗口。
+  - 两个查询各自带 `MAX(t1.sheetdate)`，即窗口内最近一次下单 / 验收日期；无单据时该列留空（不写 `-`）。
+- **口径确认**：业务方初版 SQL 第二列写的是 `SUM(realqty) AS Delivery_Qty`，但要求的是「分配量」；实测呆滞商品 30 天 `realqty=0` 而 `locateqty` 有值，2026-11-27 确认改用 `locateqty`，不用 `realqty`。
+- 三个数量查询粒度均为「品牌 × 商品」，明细页粒度是「存货地 × 货主 × 商品」，所以同一商品跨存货地时各明细行显示相同数量；**合计行按 `(品牌, 商品)` 去重后写数值**，不能对 L/M/N 列直接 `SUM`。无 30 天内单据记 0（不是 `-`）。
+- 建议零售价与库存金额顺延到 O / P 列，金额合计公式相应改为 `=SUM(P3:P<末行>)`；`freeze_panes` 仍为 `C3`。日期列格式 `yyyy-mm-dd`，合计行日期留空。
+- 这些查询随页 10 的 SQL 一起执行（页 11 无独立 `sheets` 条目）；周报页 3「呆滞库存」只用 `slow_moving` 结果，不受影响。
 
 ### 8.5 工作簿双语版式（说明页 + 副标题行）
 
