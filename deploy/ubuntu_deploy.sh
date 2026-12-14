@@ -14,7 +14,7 @@
 # ============================================================
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-git@github.com:black-fortune-investment-it/sce.git}"
+REPO_URL="${REPO_URL:-git@github.com:jianrongyang1982-dot/sce.git}"
 DEST="${DEST:-/opt/sce/Project}"
 SERVICE="sce"
 SERVICE_USER="sce"
@@ -45,12 +45,18 @@ deploy() {
     cd "$DEST"
 
     log "检查工作区是否有未提交改动"
-    if [ -n "$(git status --porcelain)" ]; then
+    # 只看已跟踪文件的改动：部署脚本自身可能是未提交的新文件，不应阻塞部署
+    if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
         git status --short
         fail "工作区有改动，请先确认可丢弃或已提交后再更新"
     fi
 
     log "拉取远端代码"
+    # SSH 部署密钥：优先用 /opt/sce/.ssh/id_ed25519，允许通过 DEPLOY_KEY 覆盖路径
+    local key="${DEPLOY_KEY:-/opt/sce/.ssh/id_ed25519}"
+    if [ -f "$key" ]; then
+        export GIT_SSH_COMMAND="ssh -i $key -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+    fi
     git fetch origin
     ahead="$(git rev-list --count HEAD..origin/main 2>/dev/null || echo 0)"
     if [ "$ahead" -eq 0 ]; then
@@ -93,6 +99,16 @@ install_service() {
     id "$SERVICE_USER" >/dev/null 2>&1 || \
         sudo useradd -r -s /usr/sbin/nologin -d /opt/sce "$SERVICE_USER"
     sudo chown -R "$SERVICE_USER:$SERVICE_USER" "$DEST"
+    # 服务用户日常 pull 需要读部署密钥：把密钥归到服务用户、收紧权限
+    local key="${DEPLOY_KEY:-/opt/sce/.ssh/id_ed25519}"
+    if [ -f "$key" ]; then
+        sudo mkdir -p /opt/sce/.ssh
+        if [ "$key" != "/opt/sce/.ssh/id_ed25519" ]; then
+            sudo cp "$key" /opt/sce/.ssh/id_ed25519
+        fi
+        sudo chown -R "$SERVICE_USER:$SERVICE_USER" /opt/sce/.ssh
+        sudo chmod 700 /opt/sce/.ssh && sudo chmod 600 /opt/sce/.ssh/id_ed25519
+    fi
 
     log "写入 /etc/systemd/system/sce.service"
     sudo tee /etc/systemd/system/sce.service >/dev/null <<EOF

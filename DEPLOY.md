@@ -399,10 +399,10 @@ sudo mkdir -p /opt/sce && sudo chown -R $USER:$USER /opt/sce
 # SSH（默认方式）：先生成密钥，把 ~/.ssh/id_ed25519.pub 加入仓库 Deploy key
 ssh-keygen -t ed25519 -C "sce@ubuntu"
 # 把公钥内容添加到 GitHub 仓库 Settings > Deploy keys，再执行：
-git clone git@github.com:black-fortune-investment-it/sce.git /opt/sce/Project
+git clone git@github.com:jianrongyang1982-dot/sce.git /opt/sce/Project
 
 # HTTPS 备选：仓库为私有，需个人访问令牌（PAT）代替口令
-# git clone https://github.com/black-fortune-investment-it/sce.git /opt/sce/Project
+# git clone https://github.com/jianrongyang1982-dot/sce.git /opt/sce/Project
 ```
 
 默认拉取 `main` 分支；首次拉取后可用 `git -C /opt/sce/Project branch --show-current` 确认。
