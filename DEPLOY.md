@@ -22,9 +22,9 @@
 - `sce/order_inventory/` — 日报（当前 18 页，含月口径「汇总总览 Overview」）+ 独立周报（1 个 SQL 文件 / 15 个 @query）
 - `sce/wh_operation/` — 6 页明细日报 + 8 页效率报表（14 个 SQL，两封独立邮件 / 两个独立附件）
 
-> **命名说明**：`order_inventory` 在项目里习称「17 页日报」，因为 `config.yml::sheets` 配了 17 项；
-> 但当前 `weekly.include_in_daily: false`，周报页不进日报工作簿；而「11 呆滞库存明细」页与
-> 「10 呆滞库存」共用同一 SQL、不单独占 `sheets` 条目。因此 `generate_full_report()` 实际生成
+> **命名说明**：`order_inventory` 在项目里习称「17 页日报」，因为 `config.yml::sheets` 配了 17 项；  
+> 但当前 `weekly.include_in_daily: false`，周报页不进日报工作簿；而「11 呆滞库存明细」页与  
+> 「10 呆滞库存」共用同一 SQL、不单独占 `sheets` 条目。因此 `generate_full_report()` 实际生成  
 > **18 页**（使用说明 + 汇总总览 + 16 个明细页）。把该项改回 `true` 会多出周报页（→ 19 页）。
 
 全项目共用 **一份配置** `sce/config.yml`、**一个日志模块** `sce/logging_setup.py`（输出 `report.log` 与 `sql_error.log` 两个文件）、**一个产物目录** `sce/output/`。
@@ -64,6 +64,8 @@ python -m pip install -r requirements.txt
 # 仅当需要打包 EXE 时
 python -m pip install pyinstaller
 ```
+
+
 
 > 上面是 Windows **CMD** 写法。在 Git Bash 中激活虚拟环境请用  
 > `source .venv/Scripts/activate`；本文其余代码块同样按 CMD/PowerShell 理解。
@@ -115,27 +117,28 @@ D:\WestlakeGroup\code\Project\
 
 顶层段落：
 
-| 段                              | 用途                                                    |
-| ------------------------------ | ----------------------------------------------------- |
-| `timezone`                     | 业务时区 `Asia/Muscat`（日志时间戳、报表基准日）                       |
-| `database`                     | OceanBase / MySQL 连接（含 `session_time_zone: "+04:00"`） |
-| `email`                        | 发信通道（`provider` + `smtp_*` / `gmail` 回退）、发件人、收件人、抄送、主题模板（**全项目唯一来源**）        |
-| `report` / `sheets` / `weekly` | 日报 / 周报配置（`sheets` 共 15 项）                            |
-| `schedule`                     | 历史参考，实际调度以 `sce/run.py` 为准                            |
-| `logging`                      | 唯一日志配置（级别、格式、轮转；主日志与 `sql_error.log` 共用同一组轮转参数）       |
-| `wms_daily`                    | 6+8 页子系统专有参数（含 `efficiency` 子段）                       |
+| 段                              | 用途                                                                    |
+| ------------------------------ | --------------------------------------------------------------------- |
+| `timezone`                     | 业务时区 `Asia/Muscat`（日志时间戳、报表基准日）                                       |
+| `database`                     | OceanBase / MySQL 连接（含 `session_time_zone: "+04:00"`）                 |
+| `email`                        | 发信通道（`provider` + `smtp_*` / `gmail` 回退）、发件人、收件人、抄送、主题模板（**全项目唯一来源**） |
+| `report` / `sheets` / `weekly` | 日报 / 周报配置（`sheets` 共 15 项）                                            |
+| `schedule`                     | 历史参考，实际调度以 `sce/run.py` 为准                                            |
+| `logging`                      | 唯一日志配置（级别、格式、轮转；主日志与 `sql_error.log` 共用同一组轮转参数）                       |
+| `wms_daily`                    | 6+8 页子系统专有参数（含 `efficiency` 子段）                                       |
 
 四封报表邮件的收件人 / 抄送取值（子段留空即回退到顶层 `email`）：
 
-| 邮件 | To | Cc |
-| --- | --- | --- |
-| 18 页日报 | `email.to` | `email.cc` |
-| 周报 | `weekly.to` → 空则 `email.to` | `weekly.cc` → 空则 `email.cc` |
-| WMS 明细日报 | `wms_daily.mail.to` → 空则 `email.to` | `wms_daily.mail.cc` → 空则 `email.cc` |
-| WMS 效率报表 | `wms_daily.efficiency.mail.to` → 空则 `email.to` | 同左，回退 `email.cc` |
+| 邮件       | To                                             | Cc                                  |
+| -------- | ---------------------------------------------- | ----------------------------------- |
+| 18 页日报   | `email.to`                                     | `email.cc`                          |
+| 周报       | `weekly.to` → 空则 `email.to`                    | `weekly.cc` → 空则 `email.cc`         |
+| WMS 明细日报 | `wms_daily.mail.to` → 空则 `email.to`            | `wms_daily.mail.cc` → 空则 `email.cc` |
+| WMS 效率报表 | `wms_daily.efficiency.mail.to` → 空则 `email.to` | 同左，回退 `email.cc`                    |
 
-当前 `email.cc` = `itd@mumuso.ae`（Rocky）+ `wmsp.manager@mumuso.ae`（Yang Jianrong）。
+当前 `email.cc` = `itd@mumuso.ae`（Rocky）+ `wmsp.manager@mumuso.ae`（Yang Jianrong）。  
 注意两点：
+
 - 周报的 cc 回退用 `or` 判断 —— `weekly.cc: []` 是**显式空列表**，用 `dict.get(key, default)` 会拿到 `[]` 而不回退，导致周报没有抄送（已修）。
 - 同一地址不要同时出现在 `to` 和 `cc`，客户端虽会去重，但 `wmsp.manager` 现在只作抄送。
 
@@ -152,12 +155,12 @@ D:\WestlakeGroup\code\Project\
 
 **`config.yml` 是生产基准，`config.<profile>.yml` 是差异覆盖层。** 需要连测试库时不要改基准文件，只新增覆盖层。
 
-| 项 | 说明 |
-| --- | --- |
-| 基准 | `sce/config.yml`（打包态 exe 同级 `config.yml`） |
-| 覆盖层 | 同目录 `config.<profile>.yml`，如 `sce/config.dev.yml` |
-| 触发 | `--env dev`（命令行）或 `SCE_ENV=dev`（环境变量）；两者都没有 = `prod` |
-| 合并 | dict 递归合并；**list 与标量整体替换**（`email.to` 写了就整段换掉，不追加） |
+| 项   | 说明                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------------------ |
+| 基准  | `sce/config.yml`（打包态 exe 同级 `config.yml`）                                                              |
+| 覆盖层 | 同目录 `config.<profile>.yml`，如 `sce/config.dev.yml`                                                      |
+| 触发  | `--env dev`（命令行）或 `SCE_ENV=dev`（环境变量）；两者都没有 = `prod`                                                   |
+| 合并  | dict 递归合并；**list 与标量整体替换**（`email.to` 写了就整段换掉，不追加）                                                     |
 | 加载点 | `sce/config.py::load_config()`，`sce/run.py` 在 import engine 之前把 `--env` 写进 `SCE_ENV`（engine 在模块级就加载配置） |
 
 ```bash
@@ -189,13 +192,14 @@ python main.py --list                                # 不传 = prod，行为与
 
 `--wms-check` 的「配置加载」一项也会带上 profile 标识，例如 `库 iscewmsdb@…（profile=dev，覆盖层 config.dev.yml，[!] 仍指向生产库）`。
 
+
 ### 4.2 凭据与安全
 
 **核心原则：配置与凭据分离。** `sce/config.yml` / `dist/config.yml` 只写占位符，是可提交模板；真实值只存在于本机 `.env`（或同名系统环境变量）。
 
-| 占位符 | 配置字段 | 真实值来源 |
-| --- | --- | --- |
-| `${DB_PASSWORD}` | `database.password` | `.env` 的 `DB_PASSWORD` / 系统环境变量 |
+| 占位符                | 配置字段                  | 真实值来源                             |
+| ------------------ | --------------------- | --------------------------------- |
+| `${DB_PASSWORD}`   | `database.password`   | `.env` 的 `DB_PASSWORD` / 系统环境变量   |
 | `${SMTP_PASSWORD}` | `email.smtp_password` | `.env` 的 `SMTP_PASSWORD` / 系统环境变量 |
 
 - 首次部署：复制 `.env.example` 为 `.env`，填入两个真实值。开发态放**项目根** `.env`；打包态放 **exe 同级** `dist/.env`。`sce/config.py::load_config()` 按 `app_dir/.env → 父目录/.env → cwd/.env` 查找并注入，只读一次、不覆盖已有的系统环境变量。
@@ -207,14 +211,14 @@ python main.py --list                                # 不传 = prod，行为与
 
 #### 4.2.1 当前通道：SMTP 应用专用密码
 
-| 项 | 值 / 说明 |
-| --- | --- |
-| `email.provider` | `smtp` |
-| `smtp_host` / `smtp_port` | `smtp.gmail.com` / `465` |
-| `use_ssl` / `use_tls` | `true` / `false`（465 走 SSL；改 587 时才用 STARTTLS） |
-| `smtp_user` / `from_address` | `jianrong.yang1982@gmail.com` |
-| `smtp_password` | `${SMTP_PASSWORD}`，真实值放 `.env`（Gmail 应用专用密码，16 位小写字母，不含空格） |
-| Google 依赖 | `smtp` 通道只用标准库 `smtplib`，不加载 `google-*` 依赖 |
+| 项                            | 值 / 说明                                                     |
+| ---------------------------- | ---------------------------------------------------------- |
+| `email.provider`             | `smtp`                                                     |
+| `smtp_host` / `smtp_port`    | `smtp.gmail.com` / `465`                                   |
+| `use_ssl` / `use_tls`        | `true` / `false`（465 走 SSL；改 587 时才用 STARTTLS）             |
+| `smtp_user` / `from_address` | `jianrong.yang1982@gmail.com`                              |
+| `smtp_password`              | `${SMTP_PASSWORD}`，真实值放 `.env`（Gmail 应用专用密码，16 位小写字母，不含空格） |
+| Google 依赖                    | `smtp` 通道只用标准库 `smtplib`，不加载 `google-*` 依赖                 |
 
 ```bash
 # 只读体检：对 smtp.gmail.com:465 真实 login + NOOP，不发信
@@ -235,10 +239,10 @@ cd dist && main.exe --wms-check
 
 仅当把 `email.provider` 改回 `gmail_api` 时适用。两套发送器共用 `sce/mail/gmail_client.py`，凭据文件默认落在 `sce/paths.artifacts_dir()`（开发 `sce/output/`，打包 exe 同级 `output/`）：
 
-| 文件 | 来源 | 说明 |
-| --- | --- | --- |
+| 文件                         | 来源                            | 说明                                                        |
+| -------------------------- | ----------------------------- | --------------------------------------------------------- |
 | `gmail_client_secret.json` | Google Cloud「桌面应用」OAuth 客户端凭据 | 项目 `mail-sender-513714`，`redirect_uris: http://localhost` |
-| `gmail_token.json` | 一次性浏览器授权生成 | 含 `refresh_token`，access_token 过期自动刷新并回写 |
+| `gmail_token.json`         | 一次性浏览器授权生成                    | 含 `refresh_token`，access_token 过期自动刷新并回写                  |
 
 ```bash
 pip install -r requirements.txt
@@ -279,22 +283,22 @@ pip install -r requirements.txt
 
 全部在 `sce/run.py::SCHEDULE_CONFIG`，**改调度不需要改服务或报表模块**。
 
-| 任务                      | 规则    | 时间                |
-| ----------------------- | ----- | ----------------- |
-| 13 个同步服务               | 间隔    | 每 5 分钟（`DWD_Pick` 每 10 分钟） |
-| `daily`（日报，15 个业务页 + 说明 + 总览） | 每日    | 21:30             |
-| `weekly`（独立周报）          | 每周日   | 22:00（覆盖**本周一~本周日**） |
-| `wms_daily`（明细日报）       | 每日    | 08:00（**周日不发送**）  |
-| `wms_efficiency`（效率报表）  | 每日    | 21:00（**周日不发送**）  |
-| `dwd_category_fill`（SQL 作业） | 每日    | 03:00             |
+| 任务                            | 规则  | 时间                         |
+| ----------------------------- | --- | -------------------------- |
+| 13 个同步服务                      | 间隔  | 每 5 分钟（`DWD_Pick` 每 10 分钟） |
+| `daily`（日报，15 个业务页 + 说明 + 总览） | 每日  | 21:30                      |
+| `weekly`（独立周报）                | 每周日 | 22:00（覆盖**本周一~本周日**）       |
+| `wms_daily`（明细日报）             | 每日  | 08:00（**周日不发送**）           |
+| `wms_efficiency`（效率报表）        | 每日  | 21:00（**周日不发送**）           |
+| `dwd_category_fill`（SQL 作业）   | 每日  | 03:00                      |
 
-「周日不发送」由条目字段 `skip_days: ["sunday"]` 控制：任务仍按 `daily` 注册，到点先判星期，
-命中则打印 `跳过任务: ...` 直接返回，**不出表也不发信**。该字段同时接受
+「周日不发送」由条目字段 `skip_days: ["sunday"]` 控制：任务仍按 `daily` 注册，到点先判星期，  
+命中则打印 `跳过任务: ...` 直接返回，**不出表也不发信**。该字段同时接受  
 `sunday` / `sun` / `周日` 等写法，也可写成 `["sunday", "saturday"]` 跳过多个星期。
 
 #### 4.4.1 纯 SQL 作业（`sql_job` 条目）
 
-只跑现成 SQL 脚本、不做抽取同步的维护性任务走这一类，与同步服务、报表任务共用同一个
+只跑现成 SQL 脚本、不做抽取同步的维护性任务走这一类，与同步服务、报表任务共用同一个  
 `schedule` 实例：
 
 - 条目写法：`{"sql_job": "作业名", "type": "daily", "at": "03:00"}`（同样支持 `skip_days`）
@@ -303,20 +307,20 @@ pip install -r requirements.txt
 - 安全：拒绝执行 `DROP` / `TRUNCATE` / `RENAME`；注释（`--`、`/* */`）在切分前剔除，不会产生空语句
 - 手动执行：`python main.py --sql-job <作业名>`，加 `--dry-run` 试跑后回滚、只看影响行数
 
-当前唯一作业 `dwd_category_fill`：回填 `dwd_outbound` / `dwd_inbount` 的
-`Category / Group / SubGroup / SubSubGroup`（No + Name），数据源为
-`iscemdmdb.bmgoodsowner.groupno` 前缀匹配 `iscemdmdb.bmclassowner.ownercateid`
-（前 3 / 5 / 7 / 9 位对应四级）。各段均带 `WHERE <目标列> IS NULL`，**只填空值、幂等**，
+当前唯一作业 `dwd_category_fill`：回填 `dwd_outbound` / `dwd_inbount` 的  
+`Category / Group / SubGroup / SubSubGroup`（No + Name），数据源为  
+`iscemdmdb.bmgoodsowner.groupno` 前缀匹配 `iscemdmdb.bmclassowner.ownercateid`  
+（前 3 / 5 / 7 / 9 位对应四级）。各段均带 `WHERE <目标列> IS NULL`，**只填空值、幂等**，  
 重复执行安全。
 
 两条必须知道的口径限制（脚本头部注释有完整说明）：
 
-1. **排除货主 W90**：W90（Hooga）主数据不准（分类树层级是 3-6-9 而非 3-5-7-9，
-   且大量商品只登记在 W90 名下而货主字段为空），作业对 W90 的行一律不处理，
+1. **排除货主 W90**：W90（Hooga）主数据不准（分类树层级是 3-6-9 而非 3-5-7-9，  
+   且大量商品只登记在 W90 名下而货主字段为空），作业对 W90 的行一律不处理，  
    也不拿 W90 的登记记录反推其他货主。W90 主数据修正后去掉脚本里 3 处 W90 条件即可恢复。
-2. **货主兜底定位**：`dwd_outbound` 有 94% 的行 `Owner_ID` 为空，直接按 ownerid JOIN 会一行
-   都匹配不上，故脚本改为「行上有货主用行上的，没有则用该 gdid 的唯一非 W90 货主；
-   跨多个货主登记的 gdid 直接跳过」。注意：回填只写分类列，**不写 `Owner_ID`**，
+2. **货主兜底定位**：`dwd_outbound` 有 94% 的行 `Owner_ID` 为空，直接按 ownerid JOIN 会一行  
+   都匹配不上，故脚本改为「行上有货主用行上的，没有则用该 gdid 的唯一非 W90 货主；  
+   跨多个货主登记的 gdid 直接跳过」。注意：回填只写分类列，**不写 `Owner_ID`**，  
    这些行回填后仍是「有分类、无货主」状态。
 
 ---
@@ -368,7 +372,156 @@ python main.py
 
 启动时依次：初始化统一日志 → 校验口令非空 → 加载 13 个服务 → 测试数据库连接 → 注册 17 条调度 → 进入 `while True: schedule.run_pending()`。单任务异常会被捕获，不影响其他任务。
 
-生产环境建议用计划任务 / 服务托管（如 Windows 任务计划程序或 NSSM）保证进程常驻与异常重启。
+生产环境建议用计划任务 / 服务托管（如 Windows 任务计划程序或 NSSM）保证进程常驻与异常重启。Ubuntu / Linux 服务器见 5.4。
+
+
+### 5.4 Ubuntu / Linux 服务器部署（源码 + systemd）
+
+Ubuntu 上**直接跑源码**：Windows 打包出的 `main.exe` 不能跨平台运行，也不需要 PyInstaller 或 `dist/`。
+以下步骤以 Ubuntu 22.04 / 24.04 为例，安装目录 `/opt/sce/Project`，服务用户 `sce`。
+
+> 本节按项目现有源码结构与 CLI 编写，尚未在 Ubuntu 实机跑过。首次上线请先按 5.2 的顺序完成离线与只读验证，再启动常驻服务。
+
+仓库内附一键脚本 `deploy/ubuntu_deploy.sh`，把下面的步骤串成两条命令：
+`./deploy/ubuntu_deploy.sh bootstrap`（首次：装依赖 + git clone + 部署）、
+`./deploy/ubuntu_deploy.sh update`（日常：git pull + 校验 + 重启）。
+脚本遇到工作区有改动、缺少 `.env` 或 `.env` 中是 `SCE_ENV=dev` 时会主动停止，不会强推。
+以下步骤是脚本的等价手工版本，便于按需调整。
+
+**① 安装系统依赖、通过 git 拉取代码**
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv python3-pip git
+sudo timedatectl set-timezone Asia/Muscat   # 与 config.yml 的 timezone 一致
+sudo mkdir -p /opt/sce && sudo chown -R $USER:$USER /opt/sce
+
+# SSH（默认方式）：先生成密钥，把 ~/.ssh/id_ed25519.pub 加入仓库 Deploy key
+ssh-keygen -t ed25519 -C "sce@ubuntu"
+# 把公钥内容添加到 GitHub 仓库 Settings > Deploy keys，再执行：
+git clone git@github.com:black-fortune-investment-it/sce.git /opt/sce/Project
+
+# HTTPS 备选：仓库为私有，需个人访问令牌（PAT）代替口令
+# git clone https://github.com/black-fortune-investment-it/sce.git /opt/sce/Project
+```
+
+默认拉取 `main` 分支；首次拉取后可用 `git -C /opt/sce/Project branch --show-current` 确认。
+**默认使用 SSH Deploy key**；不要在服务器上用明文保存 PAT。若首次测试 SSH 连接，可执行 `ssh -T git@github.com` 确认公钥已被 GitHub 接受。
+
+若无法访问 GitHub，改用 scp / rsync 传代码时，排除 `.git/`、`.venv/`、`dist/`、`build/`、`sce/output/`、`.env` 和 `*.xlsx`；此时后续「通过 git 更新」章节不适用。
+
+**② 虚拟环境与依赖**
+
+```bash
+cd /opt/sce/Project
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+项目已在 Python 3.13 / 3.14 验证；Ubuntu 24.04 自带的 3.12 也可用。依赖均为跨平台包
+（`pymysql` / `schedule` / `PyYAML` / `openpyxl` / `tzdata`），无 Windows 专有模块。
+`tzdata` 在 Linux 上通常已由系统提供，保留依赖声明无害。
+
+**③ 凭据与 profile**
+
+```bash
+cp .env.example .env
+nano .env              # 填 DB_PASSWORD 与 SMTP_PASSWORD
+chmod 600 .env
+```
+
+- `.env` 放在**项目根目录**（源码态查找链：项目根 → cwd）；systemd 的 `WorkingDirectory` 必须指向这里。
+- `config.yml` 中的口令保持 `${DB_PASSWORD}` / `${SMTP_PASSWORD}` 占位符，绝不写明文。
+- 生产服务器**不要设置 `SCE_ENV=dev`，也不要拷贝 `config.dev.yml`**，否则会连测试库、发给测试收件人；需要显式指定生产口径时用 `--env prod`。
+- `sce/output/` 必须可写：日志与全部 xlsx 都在这里。
+
+**④ 按顺序验证（先不要启动常驻）**
+
+```bash
+python main.py --list                                        # 不连库，列出 13 服务 / 4 报表 / 17 条调度
+python main.py --wms-daily --wms-efficiency --wms-dry-run     # 离线样例出表
+python main.py --wms-check                                   # 只读体检：口令 / 表 / 时区 / SMTP 登录
+python main.py --report daily --no-email                     # 连库出日报但不发信
+```
+
+网络需放行：OceanBase `80.238.234.89:6883` 出站、Gmail SMTP `smtp.gmail.com:465` 出站。
+若 465 被防火墙拦截，报表能出表但邮件发送失败；体检第 8 项会直接暴露该问题。
+
+**⑤ systemd 托管常驻调度**
+
+创建专用用户并授权（若想直接用现有账号运行，跳过这两行，把 unit 里的 `User` / `Group` 改成该账号）：
+
+```bash
+sudo useradd -r -s /usr/sbin/nologin -d /opt/sce sce
+sudo chown -R sce:sce /opt/sce/Project
+```
+
+写入 `/etc/systemd/system/sce.service`：
+
+```ini
+[Unit]
+Description=SCE sync and report scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sce
+Group=sce
+WorkingDirectory=/opt/sce/Project
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Muscat
+ExecStart=/opt/sce/Project/.venv/bin/python main.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+启用与观察：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now sce
+sudo systemctl status sce
+journalctl -u sce -f
+```
+
+调度时间由程序按 `Asia/Muscat` 计算，系统时区主要影响日志时间戳，二者保持一致更便于排查。
+运行日志仍在 `sce/output/report.log` 与 `sql_error.log`，Excel 产物也在同一目录。
+
+**⑥ 通过 git 更新代码与日常运维**
+
+日常命令：
+
+```bash
+sudo systemctl restart sce                          # 改完 config.yml / SQL 后重启
+python main.py --report weekly                      # 手动补发周报
+python main.py --env prod --report daily            # 显式指定生产口径
+```
+
+标准更新流程（代码目录属主是 systemd 服务用户 `sce`，所以命令用 `sudo -u sce` 执行；
+若第 ⑤ 步改成了用现有账号运行，去掉 `sudo -u sce -H` 前缀即可）：
+
+```bash
+sudo systemctl stop sce
+sudo -u sce -H bash -c 'cd /opt/sce/Project && git status --short'
+# 有 M / ?? 时先查明来源：本地改过的 config.yml、SQL、代码会被 pull 覆盖，
+# 应先把改动提交到仓库，或确认可丢弃后再继续。
+sudo -u sce -H bash -c 'cd /opt/sce/Project && git fetch origin'
+sudo -u sce -H bash -c 'cd /opt/sce/Project && git log --oneline HEAD..origin/main'
+sudo -u sce -H bash -c 'cd /opt/sce/Project && git pull --ff-only origin main'
+sudo -u sce -H bash -c 'cd /opt/sce/Project && source .venv/bin/activate && pip install -r requirements.txt'
+sudo -u sce -H bash -c 'cd /opt/sce/Project && source .venv/bin/activate && python main.py --list && python main.py --wms-check'
+sudo systemctl start sce
+```
+
+- `--ff-only` 只接受快进合并，避免服务器上产生意外的合并提交或冲突；若报 `diverged`，说明本地有独立提交，应先在别处处理再重新部署。
+- `.env`、`sce/output/`、`*.xlsx`、`*.log` 已被 `.gitignore` 忽略，`git pull` **不会覆盖**它们，凭据和历史产物安全。
+- 若 `git fetch` 超时 / 被中断，先排查网络、代理或 SSH key，不要反复重试 `git pull`。
+- 备份按第 10 节处理，务必单独保留 `.env` 与 `sce/output/`。
 
 ---
 
@@ -452,6 +605,7 @@ main.exe                 # 常驻调度
 | `Weekly_WH_Ops_Report_*.xlsx` | `order_inventory`      | 独立周报（固定 6 页：周汇总总览 + 库存 + 呆滞库存 + 配送差异率 + 品牌配送满足率 + 每周作业监控） |
 | `Daily_WH_Ops_Report-*.xlsx`                      | `wh_operation`         | 6 页明细日报                                                              |
 | `WH_Efficiency_Report-*.xlsx`      | `wh_operation`         | 8 页效率报表                                                              |
+
 
 ### 8.2 日志
 
@@ -590,6 +744,7 @@ main.exe                 # 常驻调度
 
 > 附件两页（Container Receiving / Store Return）的合计行在 2026-11-12 前恒为 0：`base_handler._write_total()` 只累加 `int/float`，而 SQL 的 `SUM()` 返回 `Decimal`。已改为同时接受 `Decimal`。
 
+
 ### 8.7 效率报表 8 页清单（`wh_operation` 第二封邮件）
 
 附件 `WH_Efficiency_Report-YYYYMMDD.xlsx`（旧前缀 `Work Efficiency Report`，`excel_writer.KNOWN_PREFIXES` 仍纳入清理）。前 7 页为「货主 × 日期」聚合页，第 8 页为明细表；**第 1~7 页**的统计区间由 `wms_daily.efficiency.date_range` 决定，**第 8 页（Delivery Data）独立**，固定取最近 `wms_daily.efficiency.delivery_days` 天（默认 30，含当天）。
@@ -634,6 +789,8 @@ main.exe                 # 常驻调度
 - 第 4 节只列**当天**派车单，但页脚会注明该页本身是最近 N 天窗口（`delivery_days`）。
 - 当日无数据时输出单行占位 `No data recorded today`，不出现空表头。
 - 正文数字与附件同源（`body_rows` 就是写 Excel 的同一批行），不重新查库。
+|  |  |
+| --- | --- |
 - 纯文本部分由 `mailer.html_to_text()` 从 HTML 反推（单元格 ` | ` 分隔、行换行），纯文本客户端也能看到全部数字。
 - 单页取数失败时该节显示占位，缺页原因只写日志（`效率报表有 N 项未生成`），不再进正文。
 
@@ -744,6 +901,7 @@ D 列（集装箱号）宽 30、左对齐自动换行，行高按清单长度撑
 - 改文案只改 `weekly_mail.py`；改主题只改 `config.yml` 的 `weekly.subject_template`。
 
 ---
+
 
 ## 9. 故障排查
 
